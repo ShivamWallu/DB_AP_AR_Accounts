@@ -1,4 +1,6 @@
 import os
+import threading
+import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -10,11 +12,12 @@ from app.auth import init_default_users
 from app.routers import (
     auth_router, data_router,
     dashboard_router, imports_router, audit_router, export_router,
-    tcs_sync_router
+    tcs_sync_router, retention_router
 )
 from app.models import ImportBatch, User, DayBookRecord
 from app.services.upload_service import cleanup_old_batches
-from app.config import BASE_DIR
+from app.services.retention_service import run_retention_lifecycle
+from app.config import BASE_DIR, RETENTION_AUTO_ENABLED
 
 # Ensure DB tables and default users exist immediately
 init_db()
@@ -49,8 +52,29 @@ async def lifespan(app: FastAPI):
         cleanup_old_batches(db, max_retained_batches=14)
     finally:
         db.close()
-    
+
+    # Daily automated retention & archival background worker (when RETENTION_AUTO_ENABLED=true)
+    stop_event = threading.Event()
+
+    def _retention_worker():
+        while not stop_event.is_set():
+            if RETENTION_AUTO_ENABLED:
+                w_db = SessionLocal()
+                try:
+                    run_retention_lifecycle(w_db, dry_run=False, triggered_by="AutoScheduler")
+                except Exception as exc:
+                    print(f"Retention scheduler error: {exc}")
+                finally:
+                    w_db.close()
+            # Sleep 24 hours (or exit early on shutdown)
+            stop_event.wait(86400)
+
+    worker_thread = threading.Thread(target=_retention_worker, daemon=True, name="retention-scheduler")
+    worker_thread.start()
+
     yield
+    stop_event.set()
+    data_router.close_all_sse_streams()
 
 app = FastAPI(
     title="Excel Data Management, Filtering & Historical Log System",
@@ -76,6 +100,7 @@ app.include_router(imports_router.router)
 app.include_router(audit_router.router)
 app.include_router(export_router.router)
 app.include_router(tcs_sync_router.router)
+app.include_router(retention_router.router)
 
 # Mount Static Files
 static_path = BASE_DIR / "static"

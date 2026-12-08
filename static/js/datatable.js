@@ -177,8 +177,11 @@ window.ValidationStatusBadge = ValidationStatusBadge;
 
 const VerificationManager = {
   _cache: {},
+  _loadedFromServer: false,
   _initialized: false,
   _syncTimer: null,
+  _eventSource: null,
+  _broadcastChannel: null,
   _lastHash: "",
 
   async init() {
@@ -198,25 +201,109 @@ const VerificationManager = {
     });
   },
 
+  _applyRemoteEvent(evt) {
+    if (!evt || !evt.type || evt.type === "connected") return;
+    const vNo = evt.voucher_number;
+    const ident = (vNo && vNo !== "—" && vNo !== "null" && vNo !== "None") ? vNo : evt.record_id;
+    const key = evt.identifier_key || `voucher_verified_${evt.dataset_type}_${ident}`;
+
+    if (evt.type === "verified" && evt.data) {
+      const displayBy = this.formatVerifierName(evt.data.verified_by, evt.data.role);
+      const payload = {
+        verified_by: displayBy,
+        verified_by_username: evt.data.verified_by_username || "",
+        role: evt.data.role || "User",
+        timestamp: evt.data.timestamp || "",
+        date: evt.data.date || "",
+        voucher_number: vNo,
+        dataset_type: evt.dataset_type,
+        record_id: evt.record_id
+      };
+      this._cache[key] = payload;
+      if (vNo) {
+        this._cache[`voucher_${vNo}`] = payload;
+        this._cache[`voucher_verified_master_${vNo}`] = payload;
+        this._cache[`voucher_verified_daybook_${vNo}`] = payload;
+        this._cache[`voucher_verified_ap_${vNo}`] = payload;
+        this._cache[`voucher_verified_ar_${vNo}`] = payload;
+      }
+      try { localStorage.setItem(key, JSON.stringify(payload)); } catch (_) { }
+    } else if (evt.type === "unverified") {
+      const candidates = [
+        key,
+        `voucher_verified_${evt.dataset_type}_${ident}`,
+        `voucher_verified_master_${ident}`,
+        `voucher_verified_daybook_${ident}`,
+        `voucher_verified_ap_${ident}`,
+        `voucher_verified_ar_${ident}`,
+        `voucher_${ident}`
+      ];
+      candidates.forEach(k => {
+        delete this._cache[k];
+        try { localStorage.removeItem(k); } catch (_) { }
+      });
+    }
+
+    this._lastHash = JSON.stringify(this._cache);
+    window.dispatchEvent(new CustomEvent("verifications:updated", {
+      detail: { verifications: this._cache }
+    }));
+  },
+
   startLiveSync() {
     if (this._syncTimer) clearInterval(this._syncTimer);
-    // Poll server every 4 seconds for real-time multiplayer updates across accounts
+    if (this._eventSource) {
+      try { this._eventSource.close(); } catch (_) { }
+      this._eventSource = null;
+    }
+
+    // 1. Instant cross-tab BroadcastChannel within the same browser
+    if (!this._broadcastChannel && typeof BroadcastChannel !== "undefined") {
+      try {
+        this._broadcastChannel = new BroadcastChannel("kogm_verifications");
+        this._broadcastChannel.onmessage = (e) => this._applyRemoteEvent(e.data);
+      } catch (_) { }
+    }
+
+    // 2. Real-time Server-Sent Events (SSE) stream across all active users
+    const connectSSE = () => {
+      const token = API.getToken();
+      if (!token || typeof EventSource === "undefined") return;
+      try {
+        const es = new EventSource(`/api/data/verifications/stream?token=${encodeURIComponent(token)}`);
+        es.onmessage = (msgEvent) => {
+          try {
+            const parsed = JSON.parse(msgEvent.data);
+            this._applyRemoteEvent(parsed);
+          } catch (_) { }
+        };
+        es.onerror = () => {
+          try { es.close(); } catch (_) { }
+          this._eventSource = null;
+          setTimeout(connectSSE, 3000);
+        };
+        this._eventSource = es;
+      } catch (_) { }
+    };
+    connectSSE();
+
+    // 3. Lightweight fallback polling (2s if SSE not connected, 15s safety check if SSE open)
     this._syncTimer = setInterval(() => {
       const token = API.getToken();
-      if (token) {
+      if (!token) return;
+      if (!this._eventSource || this._eventSource.readyState !== 1) {
         this.loadFromServer(true);
       }
-    }, 4000);
+    }, 2000);
   },
 
   async loadFromServer(silent = true) {
     try {
       const token = API.getToken();
-      const appContainer = document.getElementById("app-container");
-      const isAppVisible = appContainer && appContainer.style.display !== "none";
-      if (!token || !isAppVisible) return;
+      if (!token) return;
       const res = await API.getVerifications();
       if (res && res.verifications) {
+        this._loadedFromServer = true;
         const hash = JSON.stringify(res.verifications);
         if (hash !== this._lastHash) {
           this._lastHash = hash;
@@ -270,7 +357,7 @@ const VerificationManager = {
       `voucher_${ident}`
     ];
     // 1. If server cache is loaded, it is the single source of truth!
-    if (this._cache) {
+    if (this._loadedFromServer && this._cache) {
       for (const k of candidates) {
         if (this._cache[k]) {
           return this._cache[k];
@@ -332,25 +419,60 @@ const VerificationManager = {
     return map;
   },
 
-  async toggleVerify(datasetType, rowId, voucherNo) {
+  formatVerifierName(name, role = "") {
+    const clean = String(name || "").trim();
+    if (/^(system\s*administrator|administrator|system\s*admin)$/i.test(clean)) {
+      return "Admin";
+    }
+    if (!clean && String(role || "").trim().toLowerCase() === "admin") {
+      return "Admin";
+    }
+    return clean || "Authorized Verifier";
+  },
+
+  canModify(verification) {
+    if (!verification) return true;
     const user = API.getUser();
-    const userName = user.fullName || user.username || "Authorized Verifier";
+    const isAdmin = (user.role || "").trim().toLowerCase() === "admin";
+    if (isAdmin) return true;
+    if (verification.verified_by_username && user.username) {
+      return verification.verified_by_username === user.username;
+    }
+    const currentName = this.formatVerifierName(user.fullName || user.username, user.role);
+    return this.formatVerifierName(verification.verified_by, verification.role) === currentName;
+  },
+
+  async toggleVerify(datasetType, rowId, voucherNo, onOptimisticUpdate = null) {
+    const user = API.getUser();
+    const userName = this.formatVerifierName(user.fullName || user.username, user.role);
     const ident = (voucherNo && voucherNo !== "—" && voucherNo !== "null" && voucherNo !== "None") ? voucherNo : rowId;
     const key = this.getStorageKey(datasetType, rowId, voucherNo);
     const current = this.isVerified(datasetType, rowId, voucherNo);
 
-    // Optimistic local state update
+    // Block non-owner / non-admin from unverifying locked vouchers
+    if (current && !this.canModify(current)) {
+      const ownerDisplay = this.formatVerifierName(current.verified_by, current.role);
+      App.toast(`Locked: Verified by ${ownerDisplay}. Only ${ownerDisplay} or Admin can unverify.`, "warning");
+      return current;
+    }
+
+    // Require explicit confirmation before unverifying (for all users including Admin)
     if (current) {
-      delete this._cache[key];
-      delete this._cache[`voucher_${ident}`];
-      const candidates = [
-        `voucher_verified_${datasetType}_${ident}`,
-        `voucher_verified_master_${ident}`,
-        `voucher_verified_daybook_${ident}`,
-        `voucher_verified_ap_${ident}`,
-        `voucher_verified_ar_${ident}`,
-        `voucher_${ident}`
-      ];
+      const ok = window.confirm(`Are you sure you want to unverify voucher ${ident}?`);
+      if (!ok) return current;
+    }
+
+    const candidates = [
+      `voucher_verified_${datasetType}_${ident}`,
+      `voucher_verified_master_${ident}`,
+      `voucher_verified_daybook_${ident}`,
+      `voucher_verified_ap_${ident}`,
+      `voucher_verified_ar_${ident}`,
+      `voucher_${ident}`
+    ];
+
+    // Optimistic local state update (0ms instant UI response)
+    if (current) {
       candidates.forEach(k => {
         delete this._cache[k];
         try { localStorage.removeItem(k); } catch (_) { }
@@ -359,6 +481,7 @@ const VerificationManager = {
       const now = new Date();
       const localData = {
         verified_by: userName,
+        verified_by_username: user.username || "",
         role: user.role || "User",
         timestamp: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         date: now.toLocaleDateString(),
@@ -367,24 +490,39 @@ const VerificationManager = {
         record_id: rowId
       };
       this._cache[key] = localData;
-      if (voucherNo) this._cache[`voucher_${voucherNo}`] = localData;
+      if (voucherNo) {
+        this._cache[`voucher_${voucherNo}`] = localData;
+        this._cache[`voucher_verified_master_${voucherNo}`] = localData;
+      }
       try {
         localStorage.setItem(key, JSON.stringify(localData));
         if (voucherNo) localStorage.setItem(`voucher_verified_master_${voucherNo}`, JSON.stringify(localData));
       } catch (_) { }
     }
 
-    // Call server API for centralized DB persistence & multiplayer sync
+    this._lastHash = JSON.stringify(this._cache);
+    if (typeof onOptimisticUpdate === "function") {
+      onOptimisticUpdate();
+    }
+    window.dispatchEvent(new CustomEvent("verifications:updated", {
+      detail: { verifications: this._cache }
+    }));
+
+    // Sync with backend asynchronously without blocking UI
+    const requestedAction = current ? "unverify" : "verify";
     try {
       const resp = await API.toggleVerification({
         dataset_type: datasetType,
         record_id: parseInt(rowId, 10) || null,
-        voucher_number: (voucherNo && voucherNo !== "—" && voucherNo !== "null" && voucherNo !== "None") ? voucherNo : null
+        voucher_number: (voucherNo && voucherNo !== "—" && voucherNo !== "null" && voucherNo !== "None") ? voucherNo : null,
+        action: requestedAction
       });
 
       if (resp.status === "verified") {
+        const displayBy = this.formatVerifierName(resp.data.verified_by, resp.data.role);
         const payload = {
-          verified_by: resp.data.verified_by,
+          verified_by: displayBy,
+          verified_by_username: resp.data.verified_by_username || "",
           role: resp.data.role,
           timestamp: resp.data.timestamp,
           date: resp.data.date,
@@ -396,22 +534,59 @@ const VerificationManager = {
         if (resp.voucher_number) {
           this._cache[`voucher_${resp.voucher_number}`] = payload;
           this._cache[`voucher_verified_master_${resp.voucher_number}`] = payload;
+          this._cache[`voucher_verified_daybook_${resp.voucher_number}`] = payload;
+          this._cache[`voucher_verified_ap_${resp.voucher_number}`] = payload;
+          this._cache[`voucher_verified_ar_${resp.voucher_number}`] = payload;
         }
+        this._lastHash = JSON.stringify(this._cache);
         try {
           localStorage.setItem(resp.identifier_key, JSON.stringify(payload));
         } catch (_) { }
-        App.toast(`✓ ${resp.message || 'Verified successfully'}`, "success");
-        this.loadFromServer(true); // silent refresh all
+        // Ensure UI reflects the server-confirmed winner (handles simultaneous verify race)
+        if (typeof onOptimisticUpdate === "function") {
+          onOptimisticUpdate();
+        }
+        window.dispatchEvent(new CustomEvent("verifications:updated", {
+          detail: { verifications: this._cache }
+        }));
+        if (this._broadcastChannel) {
+          try { this._broadcastChannel.postMessage({ type: "verified", ...resp, data: payload }); } catch (_) { }
+        }
+        const toastMsg = resp.message ? resp.message.replace(/System Administrator/gi, "Admin") : `Verified by ${displayBy}`;
+        App.toast(`✓ ${toastMsg}`, "success");
         return payload;
       } else {
+        this._lastHash = JSON.stringify(this._cache);
+        if (this._broadcastChannel) {
+          try { this._broadcastChannel.postMessage({ type: "unverified", ...resp }); } catch (_) { }
+        }
         App.toast(resp.message || "Verification unmarked", "info");
-        this.loadFromServer(true); // silent refresh all
         return null;
       }
     } catch (err) {
       console.error("Failed to persist verification to server:", err);
-      App.toast(`Saved locally, server sync error: ${err.message}`, "warning");
-      return current ? null : this._cache[key];
+      // Gracefully revert optimistic state if server rejected
+      if (current) {
+        this._cache[key] = current;
+        if (voucherNo) {
+          this._cache[`voucher_${voucherNo}`] = current;
+          this._cache[`voucher_verified_master_${voucherNo}`] = current;
+        }
+      } else {
+        candidates.forEach(k => {
+          delete this._cache[k];
+          try { localStorage.removeItem(k); } catch (_) { }
+        });
+      }
+      this._lastHash = JSON.stringify(this._cache);
+      if (typeof onOptimisticUpdate === "function") {
+        onOptimisticUpdate();
+      }
+      window.dispatchEvent(new CustomEvent("verifications:updated", {
+        detail: { verifications: this._cache }
+      }));
+      App.toast((err.message || "Verification update rejected by server").replace(/System Administrator/gi, "Admin"), "error");
+      return current || null;
     }
   },
 
@@ -421,17 +596,30 @@ const VerificationManager = {
     const verification = this.isVerified(datasetType, rowId, voucherNo);
 
     if (verification) {
+      const displayBy = this.formatVerifierName(verification.verified_by, verification.role);
+      const modifiable = this.canModify(verification);
+      if (!modifiable) {
+        return `
+          <button type="button" class="btn-verify-badge verified locked" disabled data-dataset="${datasetType}" data-id="${rowId}" data-voucher="${voucherNo}" style="cursor: not-allowed; background: #f1f5f9; color: #334155; border-color: #cbd5e1;" title="Locked: Verified by ${displayBy} (${verification.date || ''}). Only ${displayBy} or Admin can unverify.">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <span>${displayBy}</span>
+          </button>
+        `;
+      }
       return `
-        <button type="button" class="btn-verify-badge verified" data-dataset="${datasetType}" data-id="${rowId}" data-voucher="${voucherNo}" title="Verified by ${verification.verified_by} at ${verification.timestamp || ''} (${verification.date || ''}). Click to toggle.">
+        <button type="button" class="btn-verify-badge verified" data-dataset="${datasetType}" data-id="${rowId}" data-voucher="${voucherNo}" title="Verified by ${displayBy} at ${verification.timestamp || ''} (${verification.date || ''}). Click to unverify.">
           <svg class="anim-pop" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
-          <span>${verification.verified_by}</span>
+          <span>${displayBy}</span>
         </button>
       `;
     } else {
       const user = API.getUser();
-      const currentName = user.fullName || user.username || "User";
+      const currentName = this.formatVerifierName(user.fullName || user.username, user.role);
       return `
         <button type="button" class="btn-verify-badge unverified" data-dataset="${datasetType}" data-id="${rowId}" data-voucher="${voucherNo}" title="Click to verify as ${currentName}">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -510,18 +698,24 @@ class DataTableController {
           const freshBtn = tempDiv.firstElementChild;
           if (btn.className !== freshBtn.className || btn.innerHTML.trim() !== freshBtn.innerHTML.trim()) {
             parent.innerHTML = newHtml;
-            const updatedBtn = parent.querySelector(".btn-verify-badge");
-            if (updatedBtn) {
-              updatedBtn.onclick = (e) => {
+            const bindUpdatedBtn = () => {
+              const updatedBtn = parent.querySelector(".btn-verify-badge");
+              if (!updatedBtn) return;
+              updatedBtn.onclick = async (e) => {
                 e.stopPropagation();
                 updatedBtn.style.opacity = '0.6';
-                VerificationManager.toggleVerify(ds, rId, vNo).then(() => {
+                updatedBtn.style.pointerEvents = 'none';
+                try {
+                  await VerificationManager.toggleVerify(ds, rId, vNo);
                   parent.innerHTML = VerificationManager.renderButton(row, ds);
-                }).catch(() => {
+                  bindUpdatedBtn();
+                } catch (_) {
                   updatedBtn.style.opacity = '1';
-                });
+                  updatedBtn.style.pointerEvents = 'auto';
+                }
               };
-            }
+            };
+            bindUpdatedBtn();
           }
         }
       });
@@ -1069,8 +1263,12 @@ class DataTableController {
     const dateInput = container.querySelector(".dt-date-filter");
     if (dateInput) {
       dateInput.addEventListener("change", async (e) => {
-        const val = e.target.value;
+        let val = e.target.value;
         const todayStr = new Date().toISOString().slice(0, 10);
+        if (!val && window.App && App.defaultDate) {
+          val = App.defaultDate;
+          e.target.value = val;
+        }
         if (val && val > todayStr) {
           e.target.value = "";
           if (window.App && App.toast) {
@@ -1144,11 +1342,12 @@ class DataTableController {
       this.selectedApprovers = [];
       this.verifyStatus = "all";
       this.registerType = "";
-      this.dateFrom = "";
-      this.dateTo = "";
-      if (dateInput) dateInput.value = "";
+      const resetDate = (window.App && App.defaultDate) ? App.defaultDate : "";
+      this.dateFrom = resetDate;
+      this.dateTo = resetDate;
+      if (dateInput) dateInput.value = resetDate;
       if (window.App && typeof App.setGlobalDate === "function") {
-        App.setGlobalDate("", this);
+        App.setGlobalDate(resetDate, this);
       }
 
       // Reset batch to latest if available, else empty
@@ -2164,27 +2363,22 @@ class DataTableController {
     // Bind verify action buttons
     const bindVerifyButtons = (scope) => {
       scope.querySelectorAll(".btn-verify-badge").forEach(btn => {
-        btn.onclick = async (e) => {
+        btn.onclick = (e) => {
           e.stopPropagation();
           const ds = btn.dataset.dataset;
           const rId = btn.dataset.id;
           const vNo = btn.dataset.voucher;
           const row = this.data.find(r => String(r.id) === String(rId)) || { id: rId, voucher_number: vNo };
+          const parent = btn.parentElement;
 
-          btn.style.opacity = '0.6';
-          btn.style.pointerEvents = 'none';
-
-          try {
-            await VerificationManager.toggleVerify(ds, rId, vNo);
-            const parent = btn.parentElement;
+          const rerenderCell = () => {
             if (parent) {
               parent.innerHTML = VerificationManager.renderButton(row, ds);
               bindVerifyButtons(parent);
             }
-          } catch (err) {
-            btn.style.opacity = '1';
-            btn.style.pointerEvents = 'auto';
-          }
+          };
+
+          VerificationManager.toggleVerify(ds, rId, vNo, rerenderCell);
         };
       });
     };

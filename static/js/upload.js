@@ -171,9 +171,12 @@ const Upload = {
         tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:1rem; color:#64748b;">No dates synced from TCS iON API yet. Admin can select a date in any register table to sync.</td></tr>`;
         return;
       }
-      tbody.innerHTML = items.map(item => `
+      tbody.innerHTML = items.map(item => {
+        const dParts = (item.sync_date || "").split("-");
+        const displaySyncDate = dParts.length === 3 ? `${dParts[2]}/${dParts[1]}/${dParts[0]}` : item.sync_date;
+        return `
         <tr>
-          <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;"><strong>${item.sync_date}</strong></td>
+          <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;"><strong>${displaySyncDate}</strong></td>
           <td style="text-align:right; padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;">${item.daybook_count}</td>
           <td style="text-align:right; padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;">${item.ap_count}</td>
           <td style="text-align:right; padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;">${item.ar_count}</td>
@@ -182,7 +185,8 @@ const Upload = {
           <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;"><strong>${item.synced_by || "-"}</strong></td>
           <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${item.synced_at || "—"}</td>
         </tr>
-      `).join("");
+      `;
+      }).join("");
     } catch (err) {
       tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:1rem; color:#dc2626;">Failed to load sync history: ${err.message}</td></tr>`;
     }

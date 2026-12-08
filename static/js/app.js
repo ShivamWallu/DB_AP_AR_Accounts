@@ -36,22 +36,43 @@ const App = {
     });
   },
 
-  init() {
+  async init() {
     Auth.init();
     Upload.init();
     this.initSidebarState();
     this.bindNavigation();
     this.bindModals();
+    if (window.VerificationManager && typeof window.VerificationManager.init === "function") {
+      await window.VerificationManager.init();
+    }
     this.setupDataTables();
     this.bindCrossReference();
     this.bindKeyboardNavigation();
-    if (window.VerificationManager && typeof window.VerificationManager.init === "function") {
-      window.VerificationManager.init();
-    }
+    this.initDefaultDate();
     this.ensureTodaySynced();
   },
 
+  defaultDate: "",
   globalSelectedDate: "",
+
+  async initDefaultDate() {
+    if (!API.getToken()) return;
+    try {
+      const res = await API.request("/api/tcs-sync/default-date");
+      if (res && res.default_date) {
+        this.defaultDate = res.default_date;
+        this.setGlobalDate(res.default_date);
+      }
+    } catch (e) {
+      console.warn("Could not load default date:", e.message || e);
+    }
+  },
+
+  formatDisplayDate(isoStr) {
+    if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return isoStr || "—";
+    const [y, m, d] = isoStr.split("-");
+    return `${d}/${m}/${y}`;
+  },
 
   setGlobalDate(dateVal, sourceTable = null) {
     this.globalSelectedDate = dateVal || "";
@@ -59,7 +80,7 @@ const App = {
     if (pill) {
       if (this.globalSelectedDate) {
         pill.style.display = "inline-flex";
-        pill.textContent = `Active Date: ${this.globalSelectedDate}`;
+        pill.textContent = `Active Date: ${this.formatDisplayDate(this.globalSelectedDate)}`;
       } else {
         pill.style.display = "none";
       }
@@ -92,7 +113,9 @@ const App = {
       const res = await API.request("/api/tcs-sync/ensure-today", { method: "POST" });
       if (res && res.status === "Completed" && res.new_records > 0) {
         this.toast(`Today's TCS data synced (${res.new_records} new records).`, "success");
-        await this.refreshAllData();
+        const todayStr = new Date().toISOString().slice(0, 10);
+        this.defaultDate = todayStr;
+        this.setGlobalDate(todayStr);
       }
     } catch (e) {
       console.warn("Auto-sync for today's date skipped/failed:", e.message || e);
@@ -111,11 +134,14 @@ const App = {
   },
 
   bindKeyboardNavigation() {
-    window.addEventListener("keydown", (e) => {
+    document.addEventListener("keydown", (e) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+
       const activeEl = document.activeElement;
-      // Do not interrupt user typing in input fields, textareas, selects
-      if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT" || activeEl.isContentEditable)) {
+      const tag = activeEl ? activeEl.tagName.toUpperCase() : "";
+      // Smart Input Guard: never interfere with typing or dropdown selection
+      if (activeEl && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl.isContentEditable)) {
         return;
       }
 
@@ -125,23 +151,25 @@ const App = {
         const stmtWrapper = statementModal.querySelector(".statement-table-wrapper");
         if (stmtWrapper) {
           e.preventDefault();
-          const scrollStep = e.key === "ArrowLeft" ? -240 : 240;
+          const scrollStep = e.key === "ArrowLeft" ? -260 : 260;
           stmtWrapper.scrollBy({ left: scrollStep, behavior: "smooth" });
           return;
         }
       }
 
-      // Otherwise scroll active view's data table
-      const activeView = document.querySelector(".view-section:not([style*='display: none'])");
+      // Find the actually visible view using computed style (no fragile inline-style selector)
+      const activeView = Array.from(document.querySelectorAll(".view-section")).find(
+        sec => window.getComputedStyle(sec).display !== "none"
+      );
       if (activeView) {
         const tableWrapper = activeView.querySelector(".table-responsive");
-        if (tableWrapper) {
+        if (tableWrapper && tableWrapper.scrollWidth > tableWrapper.clientWidth) {
           e.preventDefault();
-          const scrollStep = e.key === "ArrowLeft" ? -260 : 260;
+          const scrollStep = e.key === "ArrowLeft" ? -280 : 280;
           tableWrapper.scrollBy({ left: scrollStep, behavior: "smooth" });
         }
       }
-    });
+    }, true);
   },
 
   initSidebarState() {

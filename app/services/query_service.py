@@ -250,10 +250,15 @@ def query_daybook(
         q = q.filter(appr_cond)
     if batch_id:
         q = q.filter(DayBookRecord.batch_id == batch_id)
-    if date_from and date_from.strip():
-        q = q.filter(DayBookRecord.voucher_date >= date_from.strip())
-    if date_to and date_to.strip():
-        q = q.filter(DayBookRecord.voucher_date <= date_to.strip())
+    if (date_from and date_from.strip()) or (date_to and date_to.strip()):
+        d_from = parse_date_only(date_from) if date_from else None
+        d_to = parse_date_only(date_to) if date_to else None
+        if d_from or d_to:
+            matching_ids = [
+                r_id for (r_id, v_dt) in q.with_entities(DayBookRecord.id, DayBookRecord.voucher_date).all()
+                if _matches_date_range(v_dt, d_from, d_to)
+            ]
+            q = q.filter(DayBookRecord.id.in_(matching_ids)) if matching_ids else q.filter(DayBookRecord.id == -1)
 
     # Validation status filter
     if validation_status and validation_status.strip() and validation_status.strip().lower() not in ("all", "all transactions"):
@@ -361,10 +366,15 @@ def get_daybook_dashboard_stats(
     if appr_cond is not None:
         q = q.filter(appr_cond)
 
-    if date_from and date_from.strip():
-        q = q.filter(DayBookRecord.voucher_date >= date_from.strip())
-    if date_to and date_to.strip():
-        q = q.filter(DayBookRecord.voucher_date <= date_to.strip())
+    if (date_from and date_from.strip()) or (date_to and date_to.strip()):
+        d_from = parse_date_only(date_from) if date_from else None
+        d_to = parse_date_only(date_to) if date_to else None
+        if d_from or d_to:
+            matching_ids = [
+                r_id for (r_id, v_dt) in q.with_entities(DayBookRecord.id, DayBookRecord.voucher_date).all()
+                if _matches_date_range(v_dt, d_from, d_to)
+            ]
+            q = q.filter(DayBookRecord.id.in_(matching_ids)) if matching_ids else q.filter(DayBookRecord.id == -1)
 
     if voucher_status and voucher_status.strip():
         q = q.filter(DayBookRecord.voucher_status == voucher_status.strip())
@@ -505,7 +515,12 @@ def query_ap(
             or_(
                 APRecord.voucher_number.ilike(term),
                 APRecord.invoice_number.ilike(term),
+                APRecord.party_code.ilike(term),
+                APRecord.party_description.ilike(term),
                 APRecord.party_gst_tin.ilike(term),
+                APRecord.accounting_site_code.ilike(term),
+                APRecord.voucher_type.ilike(term),
+                APRecord.voucher_sub_type.ilike(term),
                 APRecord.item_service_description.ilike(term),
                 APRecord.item_service_expense_account_desc.ilike(term),
                 APRecord.header_narration.ilike(term),
@@ -655,8 +670,12 @@ def query_ar(
         q = q.filter(
             or_(
                 ARRecord.voucher_number.ilike(term),
+                ARRecord.accounting_site_code.ilike(term),
+                ARRecord.voucher_type.ilike(term),
+                ARRecord.voucher_sub_type.ilike(term),
                 ARRecord.item_service_description.ilike(term),
-                ARRecord.narration_remarks.ilike(term)
+                ARRecord.narration_remarks.ilike(term),
+                ARRecord.raw_data_json.ilike(term)
             )
         )
 
@@ -1216,8 +1235,11 @@ def query_master_360(
         master_list = [
             r for r in master_list
             if term in str(r.get("voucher_number") or "").lower()
+            or term in str(r.get("voucher_type") or "").lower()
+            or term in str(r.get("voucher_status") or "").lower()
             or term in str(r.get("party_code") or "").lower()
             or term in str(r.get("party_description") or "").lower()
+            or term in str(r.get("ap_party_gst") or "").lower()
             or term in str(r.get("account_description") or "").lower()
             or term in str(r.get("unified_item_description") or "").lower()
             or term in str(r.get("unified_invoice_no") or "").lower()
@@ -1225,6 +1247,7 @@ def query_master_360(
             or term in str(r.get("created_by") or "").lower()
             or term in str(r.get("approved_by") or "").lower()
             or term in str(r.get("transaction_site") or "").lower()
+            or term in str(r.get("combined_amount") or "").lower()
         ]
 
     # 5. Verification Status Filter

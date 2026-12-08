@@ -40,6 +40,12 @@ def init_db():
                 conn.execute(text("ALTER TABLE daybook_records ADD COLUMN validation_status VARCHAR(100)"))
                 conn.execute(text("CREATE INDEX IF NOT EXISTS idx_db_val_status ON daybook_records (validation_status)"))
                 conn.commit()
+
+            vv_res = conn.execute(text("PRAGMA table_info(voucher_verifications)")).fetchall()
+            vv_cols = [r[1] for r in vv_res]
+            if vv_cols and "verified_by_username" not in vv_cols:
+                conn.execute(text("ALTER TABLE voucher_verifications ADD COLUMN verified_by_username VARCHAR(100)"))
+                conn.commit()
     except Exception as e:
         print(f"DB auto-migration check note: {e}")
 

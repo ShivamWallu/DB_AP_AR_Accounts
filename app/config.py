@@ -54,4 +54,13 @@ TCS_ION_DEFAULT_TRAN_SITE_ID = os.getenv("TCS_ION_DEFAULT_TRAN_SITE_ID", "3")
 TCS_ION_TIMEOUT_SECONDS = int(os.getenv("TCS_ION_TIMEOUT_SECONDS", 120))
 TCS_ION_MAX_DAYS_PER_SYNC = int(os.getenv("TCS_ION_MAX_DAYS_PER_SYNC", 31))
 
+# ==============================================================================
+# 24-MONTH RETENTION & ZIP ARCHIVAL LIFECYCLE
+# ==============================================================================
+BACKUPS_DIR = BASE_DIR / "backups"
+BACKUPS_DIR.mkdir(exist_ok=True, parents=True)
+RETENTION_LIVE_MONTHS = int(os.getenv("RETENTION_LIVE_MONTHS", 3))       # Current + last 2 completed months
+RETENTION_ARCHIVE_MONTHS = int(os.getenv("RETENTION_ARCHIVE_MONTHS", 24)) # 2-year ZIP retention
+RETENTION_AUTO_ENABLED = os.getenv("RETENTION_AUTO_ENABLED", "false").lower() == "true"
+
 

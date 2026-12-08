@@ -239,6 +239,7 @@ class ToggleVerificationRequest(BaseModel):
     dataset_type: str
     record_id: Optional[int] = None
     voucher_number: Optional[str] = None
+    action: Optional[str] = None  # 'verify', 'unverify', or None (toggle)
 
 class VerificationItem(BaseModel):
     id: Optional[int] = None

@@ -244,6 +244,7 @@ class VoucherVerification(Base):
     voucher_number = Column(String(150), index=True, nullable=True)
     record_id = Column(Integer, index=True, nullable=True)
     verified_by = Column(String(150), nullable=False)
+    verified_by_username = Column(String(100), nullable=True)
     user_role = Column(String(50), nullable=True)
     timestamp_str = Column(String(50), nullable=True)
     date_str = Column(String(50), nullable=True)

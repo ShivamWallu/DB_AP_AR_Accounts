@@ -146,7 +146,38 @@ def ensure_today_synced(
     except RuntimeError as e:
         return {"status": "InProgress", "message": str(e), "api_calls_made": 0}
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Auto-sync for today failed: {str(e)}")
+        return {"status": "Unavailable", "message": f"Auto-sync skipped: {str(e)}", "api_calls_made": 0}
+
+
+@router.get("/default-date")
+def get_default_view_date(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Return today's date if synced with records, otherwise the latest synced date with records.
+    Ensures tables show 1 specific date by default instead of combining all historical dates.
+    """
+    today_str = date.today().strftime("%Y-%m-%d")
+    today_has_data = (
+        db.query(ApiSyncLog)
+        .filter(
+            ApiSyncLog.sync_date == today_str,
+            ApiSyncLog.status == "Success",
+            ApiSyncLog.records_fetched > 0,
+        )
+        .first()
+    )
+    if today_has_data:
+        return {"default_date": today_str}
+
+    latest_log = (
+        db.query(ApiSyncLog)
+        .filter(ApiSyncLog.status == "Success", ApiSyncLog.records_fetched > 0)
+        .order_by(desc(ApiSyncLog.synced_at), desc(ApiSyncLog.sync_date))
+        .first()
+    )
+    return {"default_date": latest_log.sync_date if latest_log else today_str}
 
 
 @router.get("/history")
