@@ -23,21 +23,15 @@ router = APIRouter(prefix="/api/data", tags=["Data Management"])
 def get_filters(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return get_filter_options(db)
 
-def _resolve_batch_id(db: Session, batch_id: Optional[str]) -> Optional[int]:
+def _resolve_batch_id(db: Session, batch_id: Optional[str], dataset_type: Optional[str] = None) -> Optional[int]:
     """
     Smart Batch Resolution:
-    - If empty/omitted -> defaults to the LATEST active batch ID with actual records.
-    - If explicitly 'all' or 'all_batches' -> returns None (all batches).
+    - Since Batch dropdown is removed and data comes from TCS APIs (potentially across multiple syncs),
+      omitted/'all' returns None so all synced registers link cleanly across sync sessions.
     - If specific numeric ID -> returns integer ID.
     """
     if not batch_id or not str(batch_id).strip():
-        latest = db.query(ImportBatch).filter(
-            ImportBatch.status == "Completed",
-            ImportBatch.new_records > 0
-        ).order_by(ImportBatch.id.desc()).first()
-        if not latest:
-            latest = db.query(ImportBatch).filter(ImportBatch.status == "Completed").order_by(ImportBatch.id.desc()).first()
-        return latest.id if latest else None
+        return None
     if str(batch_id).strip().lower() in ("all", "all_batches", "0", "-1"):
         return None
     try:
@@ -55,18 +49,20 @@ def get_master_360_records(
     register_type: Optional[str] = None,
     approved_by: Optional[str] = None,
     batch_id: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     verify_status: Optional[str] = None,
     sort_by: str = "id",
     sort_order: str = "desc",
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    b_id = _resolve_batch_id(db, batch_id)
+    b_id = None if ((date_from or date_to) and not batch_id) else _resolve_batch_id(db, batch_id)
     total, records = query_master_360(
         db, page=page, page_size=page_size, search=search,
         site=site, voucher_type=voucher_type, register_type=register_type,
-        approved_by=approved_by, batch_id=b_id, verify_status=verify_status,
-        sort_by=sort_by, sort_order=sort_order
+        approved_by=approved_by, batch_id=b_id, date_from=date_from, date_to=date_to,
+        verify_status=verify_status, sort_by=sort_by, sort_order=sort_order
     )
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
@@ -94,7 +90,7 @@ def get_daybook_stats(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    b_id = _resolve_batch_id(db, batch_id)
+    b_id = None if ((date_from or date_to) and not batch_id) else _resolve_batch_id(db, batch_id, "daybook")
     return get_daybook_dashboard_stats(
         db, batch_id=b_id, site=site, voucher_type=voucher_type,
         approved_by=approved_by, date_from=date_from, date_to=date_to,
@@ -124,7 +120,7 @@ def get_daybook_records(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    b_id = _resolve_batch_id(db, batch_id)
+    b_id = None if ((date_from or date_to) and not batch_id) else _resolve_batch_id(db, batch_id, "daybook")
     total, records = query_daybook(
         db, page=page, page_size=page_size, search=search,
         site=site, voucher_type=voucher_type, approved_by=approved_by, batch_id=b_id,
@@ -178,18 +174,20 @@ def get_ap_records(
     voucher_subtype: Optional[str] = None,
     approved_by: Optional[str] = None,
     batch_id: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     verify_status: Optional[str] = None,
     sort_by: str = "id",
     sort_order: str = "desc",
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    b_id = _resolve_batch_id(db, batch_id)
+    b_id = None if ((date_from or date_to) and not batch_id) else _resolve_batch_id(db, batch_id, "ap")
     total, records = query_ap(
         db, page=page, page_size=page_size, search=search,
         site=site, voucher_type=voucher_type, voucher_subtype=voucher_subtype,
-        approved_by=approved_by, batch_id=b_id, verify_status=verify_status,
-        sort_by=sort_by, sort_order=sort_order
+        approved_by=approved_by, batch_id=b_id, date_from=date_from, date_to=date_to,
+        verify_status=verify_status, sort_by=sort_by, sort_order=sort_order
     )
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     items = [APRecordResponse(**r) for r in records]
@@ -212,18 +210,20 @@ def get_ar_records(
     voucher_subtype: Optional[str] = None,
     approved_by: Optional[str] = None,
     batch_id: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     verify_status: Optional[str] = None,
     sort_by: str = "id",
     sort_order: str = "desc",
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    b_id = _resolve_batch_id(db, batch_id)
+    b_id = None if ((date_from or date_to) and not batch_id) else _resolve_batch_id(db, batch_id, "ar")
     total, records = query_ar(
         db, page=page, page_size=page_size, search=search,
         site=site, voucher_type=voucher_type, voucher_subtype=voucher_subtype,
-        approved_by=approved_by, batch_id=b_id, verify_status=verify_status,
-        sort_by=sort_by, sort_order=sort_order
+        approved_by=approved_by, batch_id=b_id, date_from=date_from, date_to=date_to,
+        verify_status=verify_status, sort_by=sort_by, sort_order=sort_order
     )
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     items = [ARRecordResponse(**r) for r in records]

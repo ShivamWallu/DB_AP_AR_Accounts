@@ -654,11 +654,9 @@ class DataTableController {
             </button>
           </div>
         </div>
-        <div class="filter-group filter-group-batch" style="flex: 1; min-width: 125px; max-width: 160px;">
-          <label class="filter-label">Batch</label>
-          <select class="form-select dt-batch-filter">
-            <option value="">All Batches</option>
-          </select>
+        <div class="filter-group filter-group-date" style="flex: 1; min-width: 135px; max-width: 165px;">
+          <label class="filter-label">Date (Global)</label>
+          <input type="date" class="form-control dt-date-filter" max="${new Date().toISOString().slice(0, 10)}" title="Select any past/today date to view across all 4 tabs (Admin auto-syncs from TCS API if not cached)" />
         </div>
       </div>
 
@@ -1067,13 +1065,61 @@ class DataTableController {
     });
 
 
-    // Batch filter
+    // Date filter (Admin auto-syncs missing dates from TCS API; Employee filters local DB only; future dates blocked)
+    const dateInput = container.querySelector(".dt-date-filter");
+    if (dateInput) {
+      dateInput.addEventListener("change", async (e) => {
+        const val = e.target.value;
+        const todayStr = new Date().toISOString().slice(0, 10);
+        if (val && val > todayStr) {
+          e.target.value = "";
+          if (window.App && App.toast) {
+            App.toast("Future dates cannot be selected or synced.", "warning");
+          }
+          return;
+        }
+        this.dateFrom = val || "";
+        this.dateTo = val || "";
+        if (val) {
+          this.batchId = "all";
+          if (batchSelect) batchSelect.value = "all";
+          const userInfo = (window.API && API.getUser) ? API.getUser() : { role: "" };
+          const isAdmin = (userInfo.role || "").toLowerCase() === "admin";
+          if (isAdmin) {
+            try {
+              if (window.API && API.getToken()) {
+                const syncRes = await API.request("/api/tcs-sync/sync", {
+                  method: "POST",
+                  body: JSON.stringify({ from_date: val, to_date: val, force_resync: false })
+                });
+                if (syncRes && syncRes.status === "Completed" && window.App && App.toast) {
+                  App.toast(`Synced ${val} from TCS API (${syncRes.new_records} new records).`, "success");
+                }
+              }
+            } catch (err) {
+              if (window.App && App.toast) {
+                App.toast(`Showing local DB for ${val} (TCS API: ${err.message})`, "warning");
+              }
+            }
+          }
+        }
+        this.page = 1;
+        this.loadData();
+        if (window.App && typeof App.setGlobalDate === "function") {
+          App.setGlobalDate(val, this);
+        }
+      });
+    }
+
+    // Batch filter (if present)
     const batchSelect = container.querySelector(".dt-batch-filter");
-    batchSelect.addEventListener("change", (e) => {
-      this.batchId = e.target.value;
-      this.page = 1;
-      this.loadData();
-    });
+    if (batchSelect) {
+      batchSelect.addEventListener("change", (e) => {
+        this.batchId = e.target.value;
+        this.page = 1;
+        this.loadData();
+      });
+    }
 
     // Register filter for Master dataset
     const registerSelect = container.querySelector(".dt-register-filter");
@@ -1098,6 +1144,12 @@ class DataTableController {
       this.selectedApprovers = [];
       this.verifyStatus = "all";
       this.registerType = "";
+      this.dateFrom = "";
+      this.dateTo = "";
+      if (dateInput) dateInput.value = "";
+      if (window.App && typeof App.setGlobalDate === "function") {
+        App.setGlobalDate("", this);
+      }
 
       // Reset batch to latest if available, else empty
       const firstOpt = batchSelect && batchSelect.options.length > 0 ? batchSelect.options[0].value : "";
@@ -1619,6 +1671,8 @@ class DataTableController {
       approved_by: (this.selectedApprovers && this.selectedApprovers.length > 0) ? this.selectedApprovers.join(",") : (this.approvedBy || undefined),
       register_type: this.registerType,
       batch_id: this.batchId,
+      date_from: this.dateFrom || undefined,
+      date_to: this.dateTo || undefined,
       verify_status: (this.verifyStatus && this.verifyStatus !== "all") ? this.verifyStatus : undefined,
       sort_by: this.sortBy,
       sort_order: this.sortOrder
@@ -2138,6 +2192,25 @@ class DataTableController {
 
     // Bind Popover interactions (Party Description, Item Description, Narration)
     this.bindTooltipPopovers(tbody);
+    this.syncStickyOffsets();
+  }
+
+  syncStickyOffsets() {
+    const container = document.getElementById(this.containerId);
+    if (!container) return;
+    const voucherTh = container.querySelector("th.dt-sticky-col-voucher");
+    if (!voucherTh) return;
+    const voucherW = voucherTh.offsetWidth || 170;
+    const vdateLeft = 139 + voucherW;
+    container.querySelectorAll(".dt-sticky-col-vdate").forEach(el => {
+      el.style.setProperty("left", `${vdateLeft}px`, "important");
+    });
+    container.querySelectorAll(".dt-sticky-col-cdate").forEach(el => {
+      el.style.setProperty("left", `${vdateLeft + 115}px`, "important");
+    });
+    container.querySelectorAll(".dt-sticky-col-adate").forEach(el => {
+      el.style.setProperty("left", `${vdateLeft + 230}px`, "important");
+    });
   }
 
   bindTooltipPopovers(tbody) {
@@ -2216,7 +2289,7 @@ class DataTableController {
     };
 
     const voucherNum = record.voucher_number || record.id;
-    const typeLabel = this.datasetType === 'master' ? 'Master 360° Ledger' : (this.datasetType === 'daybook' ? 'Day Book' : (this.datasetType === 'ap' ? 'Account Payable (AP)' : 'Account Receivable (AR)'));
+    const typeLabel = this.datasetType === 'master' ? 'Consolidated Ledger' : (this.datasetType === 'daybook' ? 'Day Book' : (this.datasetType === 'ap' ? 'Account Payable (AP)' : 'Account Receivable (AR)'));
 
     if (modalTitle) {
       modalTitle.innerHTML = `
@@ -2646,6 +2719,41 @@ class DataTableController {
       `;
     }
 
+    // Append Complete Voucher Fields (all non-empty API/record fields so nothing is hidden)
+    const skipKeys = new Set([
+      "id", "batch_id", "row_hash", "raw_data_json", "source_file", "upload_timestamp",
+      "has_ap", "has_ar", "ap_count", "ar_count"
+    ]);
+    const extraEntries = Object.entries(record || {}).filter(([k, v]) => {
+      if (skipKeys.has(k)) return false;
+      if (v === null || v === undefined || String(v).trim() === "" || String(v).trim() === "None") return false;
+      return true;
+    });
+    if (extraEntries.length > 0 && modalBody) {
+      const cardsHtml = extraEntries.map(([k, v]) => {
+        const label = k.replace(/_/g, " ");
+        const safeVal = String(v).replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return `
+          <div class="meta-field-card">
+            <span class="meta-field-label">${label}</span>
+            <span class="meta-field-value" style="font-size:0.86rem; font-weight:600;">${safeVal}</span>
+          </div>
+        `;
+      }).join("");
+      const extraSection = `
+        <div class="detail-section" style="margin-top: 1rem;">
+          <div class="detail-section-title">Complete Voucher Data (${extraEntries.length} Fields)</div>
+          <div class="detail-meta-grid">${cardsHtml}</div>
+        </div>
+      `;
+      const layoutEl = modalBody.querySelector(".record-modal-layout");
+      if (layoutEl) {
+        layoutEl.insertAdjacentHTML("beforeend", extraSection);
+      } else {
+        modalBody.insertAdjacentHTML("beforeend", extraSection);
+      }
+    }
+
     // Modal Action Footer Link
     const modalFooter = document.querySelector("#record-detail-modal .modal-footer");
     if (modalFooter) {
@@ -2678,6 +2786,8 @@ class DataTableController {
         approved_by: this.approvedBy || null,
         register_type: this.registerType || null,
         batch_id: this.batchId ? parseInt(this.batchId) : null,
+        date_from: this.dateFrom || null,
+        date_to: this.dateTo || null,
         verifications: verificationsMap
       };
 
@@ -2767,6 +2877,8 @@ class DataTableController {
           approved_by: this.approvedBy || "",
           register_type: this.registerType || "",
           batch_id: this.batchId || "",
+          date_from: this.dateFrom || "",
+          date_to: this.dateTo || "",
           sort_by: this.sortBy || "id",
           sort_order: this.sortOrder || "desc"
         };
@@ -2832,7 +2944,7 @@ class DataTableController {
           <!-- Ultra-Compact Streamlined Header Block -->
           <div class="statement-header-block">
             <div style="display: flex; align-items: center; gap: 0.75rem;">
-              <img src="/static/images/KOGM_LOgo.jpg" alt="KOGM Logo" style="height: 42px; max-width: 140px; border-radius: 6px; object-fit: contain; background: #ffffff; padding: 2px 6px; border: 1.2px solid #cbd5e1;" />
+              <img src="/static/images/KOGM_LOgo.jpg?v=2" alt="KOGM Logo" style="height: 42px; max-width: 140px; border-radius: 6px; object-fit: contain; background: #ffffff; padding: 2px 6px; border: 1.2px solid #cbd5e1;" />
               <div>
                 <div style="display: flex; align-items: center; gap: 0.45rem; line-height: 1.1;">
                   <span class="statement-brand-title">Finance Day Book</span>

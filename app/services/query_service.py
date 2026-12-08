@@ -1,7 +1,52 @@
+import json
 from typing import Optional, List, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, desc, asc, func
 from app.models import DayBookRecord, APRecord, ARRecord, ImportBatch, VoucherVerification
+from app.excel_parser import parse_date_only
+
+
+def _extract_raw_voucher_date(raw_json_str: Optional[str]) -> Optional[str]:
+    """Read 'Voucher Date' from raw_data_json if present."""
+    if not raw_json_str:
+        return None
+    try:
+        data = json.loads(raw_json_str)
+        val = data.get("Voucher Date") or data.get("Voucher_Date")
+        if val and str(val).strip() and str(val).strip().lower() not in ("none", "null", "-", "—"):
+            parsed = parse_date_only(val)
+            return parsed.strftime("%d/%m/%Y") if parsed else str(val).strip()
+    except Exception:
+        pass
+    return None
+
+
+def _extract_daybook_amounts(raw_json_str: Optional[str]) -> Tuple[Optional[float], float]:
+    """Extract (Total Amount in Domestic Currency, Tax Amount Domestic Currency) from DayBook raw_data_json."""
+    if not raw_json_str:
+        return None, 0.0
+    try:
+        data = json.loads(raw_json_str)
+        tot_raw = data.get("Total Amount in Domestic Currency") or data.get("Total_Amount_in_Domestic_Currency")
+        tax_raw = data.get("Tax Amount Domestic Currency") or data.get("Tax_Amount_Domestic_Currency")
+        tot_val = float(tot_raw) if tot_raw is not None and str(tot_raw).strip() != "" else None
+        tax_val = float(tax_raw) if tax_raw is not None and str(tax_raw).strip() != "" else 0.0
+        return tot_val, tax_val
+    except Exception:
+        return None, 0.0
+
+
+def _matches_date_range(val: Optional[str], d_from, d_to) -> bool:
+    if not d_from and not d_to:
+        return True
+    parsed = parse_date_only(val)
+    if not parsed:
+        return False
+    if d_from and parsed < d_from:
+        return False
+    if d_to and parsed > d_to:
+        return False
+    return True
 
 def get_filter_options(db: Session) -> Dict[str, Any]:
     """Retrieve dynamic unique filter values across all tables"""
@@ -389,6 +434,8 @@ def query_ap(
     voucher_subtype: Optional[str] = None,
     approved_by: Optional[str] = None,
     batch_id: Optional[int] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     verify_status: Optional[str] = None,
     sort_by: str = "id",
     sort_order: str = "desc"
@@ -417,6 +464,16 @@ def query_ap(
 
     if batch_id:
         q = q.filter(APRecord.batch_id == batch_id)
+
+    if date_from or date_to:
+        d_from = parse_date_only(date_from) if date_from else None
+        d_to = parse_date_only(date_to) if date_to else None
+        if d_from or d_to:
+            matching_ids = [
+                r_id for (r_id, inv_dt, raw_j) in q.with_entities(APRecord.id, APRecord.invoice_date, APRecord.raw_data_json).all()
+                if _matches_date_range(_extract_raw_voucher_date(raw_j) or inv_dt, d_from, d_to)
+            ]
+            q = q.filter(APRecord.id.in_(matching_ids)) if matching_ids else q.filter(APRecord.id == -1)
 
     # Verification status filter
     if verify_status and verify_status.strip().lower() in ("verified", "pending"):
@@ -528,6 +585,8 @@ def query_ar(
     voucher_subtype: Optional[str] = None,
     approved_by: Optional[str] = None,
     batch_id: Optional[int] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     verify_status: Optional[str] = None,
     sort_by: str = "id",
     sort_order: str = "desc"
@@ -556,6 +615,16 @@ def query_ar(
 
     if batch_id:
         q = q.filter(ARRecord.batch_id == batch_id)
+
+    if date_from or date_to:
+        d_from = parse_date_only(date_from) if date_from else None
+        d_to = parse_date_only(date_to) if date_to else None
+        if d_from or d_to:
+            matching_ids = [
+                r_id for (r_id, raw_j) in q.with_entities(ARRecord.id, ARRecord.raw_data_json).all()
+                if _matches_date_range(_extract_raw_voucher_date(raw_j), d_from, d_to)
+            ]
+            q = q.filter(ARRecord.id.in_(matching_ids)) if matching_ids else q.filter(ARRecord.id == -1)
 
     # Verification status filter
     if verify_status and verify_status.strip().lower() in ("verified", "pending"):
@@ -677,6 +746,8 @@ def query_master_360(
     register_type: Optional[str] = None, # 'all', 'ap', 'ar', 'daybook_only'
     approved_by: Optional[str] = None,
     batch_id: Optional[int] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     verify_status: Optional[str] = None,
     sort_by: str = "id",
     sort_order: str = "desc"
@@ -751,22 +822,22 @@ def query_master_360(
 
     ap_map: Dict[Tuple[str, Optional[int]], List[APRecord]] = {}
     ar_map: Dict[Tuple[str, Optional[int]], List[ARRecord]] = {}
+    ap_by_vno: Dict[str, List[APRecord]] = {}
+    ar_by_vno: Dict[str, List[ARRecord]] = {}
     matched_ap_ids = set()
     matched_ar_ids = set()
 
     for ap in ap_rows:
         if ap.voucher_number:
             key = (ap.voucher_number, ap.batch_id)
-            if key not in ap_map:
-                ap_map[key] = []
-            ap_map[key].append(ap)
+            ap_map.setdefault(key, []).append(ap)
+            ap_by_vno.setdefault(ap.voucher_number, []).append(ap)
 
     for ar in ar_rows:
         if ar.voucher_number:
             key = (ar.voucher_number, ar.batch_id)
-            if key not in ar_map:
-                ar_map[key] = []
-            ar_map[key].append(ar)
+            ar_map.setdefault(key, []).append(ar)
+            ar_by_vno.setdefault(ar.voucher_number, []).append(ar)
 
     master_list = []
 
@@ -774,8 +845,8 @@ def query_master_360(
     for dbr in db_records:
         v_no = dbr.voucher_number
         b_id = dbr.batch_id
-        ap_list = ap_map.get((v_no, b_id), []) if v_no else []
-        ar_list = ar_map.get((v_no, b_id), []) if v_no else []
+        ap_list = (ap_map.get((v_no, b_id)) or (ap_by_vno.get(v_no, []) if batch_id is None else [])) if v_no else []
+        ar_list = (ar_map.get((v_no, b_id)) or (ar_by_vno.get(v_no, []) if batch_id is None else [])) if v_no else []
 
         has_ap = len(ap_list) > 0
         has_ar = len(ar_list) > 0
@@ -819,7 +890,7 @@ def query_master_360(
                     "unified_invoice_no": ar.voucher_number or dbr.voucher_number,
                     "unified_quantity": ar.item_quantity,
                     "unified_rate": ar.item_service_rate,
-                    "combined_amount": ar.net_amount or ((ar.item_amount or 0.0) + (ar.item_charges or 0.0)),
+                    "combined_amount": ar.net_amount if ar.net_amount is not None else ((ar.item_service_amount or 0.0) + (ar.item_service_charges or 0.0)),
                     "unified_tax_amount": ar_tax,
                     "unified_item_description": ar.item_service_description or dbr.account_description or dbr.voucher_type,
                     "ap_invoice_number": None,
@@ -955,7 +1026,7 @@ def query_master_360(
                     "unified_invoice_no": ar.voucher_number or dbr.voucher_number,
                     "unified_quantity": ar.item_quantity,
                     "unified_rate": ar.item_service_rate,
-                    "combined_amount": ar.net_amount or ((ar.item_amount or 0.0) + (ar.item_charges or 0.0)),
+                    "combined_amount": ar.net_amount if ar.net_amount is not None else ((ar.item_service_amount or 0.0) + (ar.item_service_charges or 0.0)),
                     "unified_tax_amount": ar_tax,
                     "unified_item_description": ar.item_service_description,
                     "ap_invoice_number": None,
@@ -974,6 +1045,7 @@ def query_master_360(
         else:
             # Pure Day Book entry (no AP/AR)
             exp_acc = dbr.account_description or dbr.voucher_type
+            db_tot_amt, db_tax_amt = _extract_daybook_amounts(dbr.raw_data_json)
             master_list.append({
                 "id": dbr.id,
                 "batch_id": dbr.batch_id,
@@ -999,8 +1071,8 @@ def query_master_360(
                 "unified_invoice_no": dbr.voucher_number,
                 "unified_quantity": None,
                 "unified_rate": None,
-                "combined_amount": None,
-                "unified_tax_amount": 0.0,
+                "combined_amount": db_tot_amt,
+                "unified_tax_amount": db_tax_amt,
                 "unified_item_description": dbr.account_description or dbr.voucher_type,
                 "ap_invoice_number": None,
                 "ap_party_gst": None,
@@ -1030,7 +1102,7 @@ def query_master_360(
                     "batch_id": ap.batch_id,
                     "transaction_site": ap.accounting_site_code,
                     "voucher_number": ap.voucher_number,
-                    "voucher_date": ap.invoice_date or (ap.upload_timestamp.strftime("%d/%m/%Y") if ap.upload_timestamp else ""),
+                    "voucher_date": _extract_raw_voucher_date(ap.raw_data_json) or ap.invoice_date or (ap.upload_timestamp.strftime("%d/%m/%Y") if ap.upload_timestamp else ""),
                     "voucher_type": ap.voucher_type or "Purchase Voucher",
                     "voucher_status": "Reconciled (AP)",
                     "party_code": getattr(ap, 'party_code', None) or ap.party_gst_tin or "",
@@ -1082,7 +1154,7 @@ def query_master_360(
                     "batch_id": ar.batch_id,
                     "transaction_site": ar.accounting_site_code,
                     "voucher_number": ar.voucher_number,
-                    "voucher_date": ar.upload_timestamp.strftime("%d/%m/%Y") if ar.upload_timestamp else "",
+                    "voucher_date": _extract_raw_voucher_date(ar.raw_data_json) or (ar.upload_timestamp.strftime("%d/%m/%Y") if ar.upload_timestamp else ""),
                     "voucher_type": ar.voucher_type or "Sales Invoice",
                     "voucher_status": "Reconciled (AR)",
                     "party_code": "",
@@ -1102,7 +1174,7 @@ def query_master_360(
                     "unified_invoice_no": ar.voucher_number,
                     "unified_quantity": ar.item_quantity,
                     "unified_rate": ar.item_service_rate,
-                    "combined_amount": ar.net_amount or ((ar.item_amount or 0.0) + (ar.item_charges or 0.0)),
+                    "combined_amount": ar.net_amount if ar.net_amount is not None else ((ar.item_service_amount or 0.0) + (ar.item_service_charges or 0.0)),
                     "unified_tax_amount": ar_tax,
                     "unified_item_description": ar.item_service_description,
                     "ap_invoice_number": None,
@@ -1130,6 +1202,13 @@ def query_master_360(
         if num_q <= 0:
             r["unified_quantity"] = None
             r["unified_rate"] = None
+
+    # Date Range Filter (if date_from or date_to passed)
+    if date_from or date_to:
+        d_from = parse_date_only(date_from) if date_from else None
+        d_to = parse_date_only(date_to) if date_to else None
+        if d_from or d_to:
+            master_list = [r for r in master_list if _matches_date_range(r.get("voucher_date"), d_from, d_to)]
 
     # 4. Search Filter (if search query passed)
     if search and search.strip():

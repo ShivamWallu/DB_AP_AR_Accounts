@@ -50,6 +50,8 @@ class ExportPayload(BaseModel):
     register_type: Optional[str] = None
     approved_by: Optional[str] = None
     batch_id: Optional[int] = None
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
     verifications: Optional[Dict[str, str]] = None
 
 def resolve_verifier_name(r_or_dict, verifications_map: Optional[Dict[str, str]] = None) -> str:
@@ -124,7 +126,9 @@ def build_export_response(
     batch_id: Optional[int],
     verifications: Optional[Dict[str, str]],
     db: Session,
-    current_user: User
+    current_user: User,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None
 ) -> Response:
     # If client did not provide verifications or only partial, pull all from database
     if not verifications:
@@ -152,7 +156,8 @@ def build_export_response(
         import json
         _, records = query_daybook(
             db, page=1, page_size=1000000, search=search,
-            site=site, voucher_type=voucher_type, approved_by=approved_by, batch_id=batch_id
+            site=site, voucher_type=voucher_type, approved_by=approved_by, batch_id=batch_id,
+            date_from=date_from, date_to=date_to
         )
         total_exported = len(records)
         headers = list(DAYBOOK_COLUMNS_44) + ["Validation Status"]
@@ -167,7 +172,8 @@ def build_export_response(
         _, records = query_ap(
             db, page=1, page_size=1000000, search=search,
             site=site, voucher_type=voucher_type, voucher_subtype=voucher_subtype,
-            approved_by=approved_by, batch_id=batch_id
+            approved_by=approved_by, batch_id=batch_id,
+            date_from=date_from, date_to=date_to
         )
         total_exported = len(records)
         headers = [
@@ -207,7 +213,8 @@ def build_export_response(
         _, records = query_ar(
             db, page=1, page_size=1000000, search=search,
             site=site, voucher_type=voucher_type, voucher_subtype=voucher_subtype,
-            approved_by=approved_by, batch_id=batch_id
+            approved_by=approved_by, batch_id=batch_id,
+            date_from=date_from, date_to=date_to
         )
         total_exported = len(records)
         headers = [
@@ -245,7 +252,8 @@ def build_export_response(
         _, records = query_master_360(
             db, page=1, page_size=1000000, search=search,
             site=site, voucher_type=voucher_type, register_type=register_type,
-            approved_by=approved_by, batch_id=batch_id
+            approved_by=approved_by, batch_id=batch_id,
+            date_from=date_from, date_to=date_to
         )
         total_exported = len(records)
         headers = [
@@ -332,7 +340,9 @@ def export_dataset_post(
         batch_id=payload.batch_id,
         verifications=payload.verifications,
         db=db,
-        current_user=current_user
+        current_user=current_user,
+        date_from=payload.date_from,
+        date_to=payload.date_to
     )
 
 @router.get("/{dataset}")
@@ -345,6 +355,8 @@ def export_dataset_get(
     register_type: Optional[str] = None,
     approved_by: Optional[str] = None,
     batch_id: Optional[int] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     verifications: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_user_from_header_or_query)
@@ -367,5 +379,7 @@ def export_dataset_get(
         batch_id=batch_id,
         verifications=verifications_dict,
         db=db,
-        current_user=current_user
+        current_user=current_user,
+        date_from=date_from,
+        date_to=date_to
     )

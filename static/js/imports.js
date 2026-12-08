@@ -2,6 +2,9 @@ const Imports = {
   batches: [],
 
   async load() {
+    if (typeof Upload !== "undefined" && typeof Upload.loadTcsSyncHistory === "function") {
+      Upload.loadTcsSyncHistory(1);
+    }
     try {
       this.batches = await API.getBatches();
       this.renderBatchesList();
@@ -18,8 +21,8 @@ const Imports = {
     if (this.batches.length === 0) {
       listEl.innerHTML = `
         <div style="text-align: center; padding: 2.5rem; color: var(--text-muted); background: var(--bg-card); border-radius: var(--border-radius-md); border: 1px solid var(--border-color);">
-          <div style="font-size: 1.05rem; font-weight: 600; margin-bottom: 0.35rem; color: var(--text-primary);">No Import Batches Yet</div>
-          <p style="font-size: 0.82rem;">Upload the mandatory 3 daily Excel files (Day Book, AP, AR) to record your first batch.</p>
+          <div style="font-size: 1.05rem; font-weight: 600; margin-bottom: 0.35rem; color: var(--text-primary);">No Sync Batches Yet</div>
+          <p style="font-size: 0.82rem;">Select a date in Consolidated Ledger, Day Book, AP, or AR to sync from TCS iON API.</p>
         </div>
       `;
       return;

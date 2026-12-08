@@ -7,7 +7,6 @@ load_dotenv(BASE_DIR / ".env")
 
 DATA_DIR = BASE_DIR / "data_files"
 UPLOAD_DIR = BASE_DIR / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True, parents=True)
 
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'excel_system.db'}")
 SECRET_KEY = os.getenv("SECRET_KEY", "super-secure-jwt-secret-key-shivam-ai-2026-daybook")
@@ -37,4 +36,22 @@ GMAIL_WEBHOOK_URL = os.getenv(
     "https://script.google.com/macros/s/AKfycbzh5OuK7ZDEqF4mN6EHcX25q4EA-JZq6njv3uzrnCH8SsxLFS4HNqvl3Q2w74A56HNaiw/exec"
 )
 OTP_EXPIRE_MINUTES = 10
+
+# ==============================================================================
+# TCS iON API INTEGRATION CONFIGURATION
+# ==============================================================================
+TCS_ION_BASE_URL = os.getenv(
+    "TCS_ION_BASE_URL",
+    "https://training.tcsion.com/iONBizServices/iONWebService"
+)
+TCS_ION_SERVICE_KEY = os.getenv("TCS_ION_SERVICE_KEY", "")
+TCS_ION_USER_TOKEN = os.getenv("TCS_ION_USER_TOKEN", "")
+TCS_ION_DAYBOOK_API_KEY = os.getenv("TCS_ION_DAYBOOK_API_KEY", "")
+TCS_ION_AP_API_KEY = os.getenv("TCS_ION_AP_API_KEY", "")
+TCS_ION_AR_API_KEY = os.getenv("TCS_ION_AR_API_KEY", "")
+TCS_ION_DEFAULT_ACC_SITE_ID = os.getenv("TCS_ION_DEFAULT_ACC_SITE_ID", "3")
+TCS_ION_DEFAULT_TRAN_SITE_ID = os.getenv("TCS_ION_DEFAULT_TRAN_SITE_ID", "3")
+TCS_ION_TIMEOUT_SECONDS = int(os.getenv("TCS_ION_TIMEOUT_SECONDS", 120))
+TCS_ION_MAX_DAYS_PER_SYNC = int(os.getenv("TCS_ION_MAX_DAYS_PER_SYNC", 31))
+
 

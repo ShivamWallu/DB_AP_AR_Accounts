@@ -48,6 +48,55 @@ const App = {
     if (window.VerificationManager && typeof window.VerificationManager.init === "function") {
       window.VerificationManager.init();
     }
+    this.ensureTodaySynced();
+  },
+
+  globalSelectedDate: "",
+
+  setGlobalDate(dateVal, sourceTable = null) {
+    this.globalSelectedDate = dateVal || "";
+    const pill = document.getElementById("global-active-date-pill");
+    if (pill) {
+      if (this.globalSelectedDate) {
+        pill.style.display = "inline-flex";
+        pill.textContent = `Active Date: ${this.globalSelectedDate}`;
+      } else {
+        pill.style.display = "none";
+      }
+    }
+
+    const tables = [this.dtMaster, this.dtDayBook, this.dtAP, this.dtAR];
+    tables.forEach(dt => {
+      if (!dt) return;
+      dt.dateFrom = this.globalSelectedDate;
+      dt.dateTo = this.globalSelectedDate;
+      dt.batchId = this.globalSelectedDate ? "all" : "";
+      const c = document.getElementById(dt.containerId);
+      if (c) {
+        const inp = c.querySelector(".dt-date-filter");
+        if (inp) inp.value = this.globalSelectedDate;
+      }
+      if (dt !== sourceTable) {
+        dt.page = 1;
+        dt.loadData();
+      }
+    });
+    if (window.DayBook && typeof DayBook.loadDashboardData === "function" && this.currentView === "daybook") {
+      DayBook.loadDashboardData();
+    }
+  },
+
+  async ensureTodaySynced() {
+    if (!API.getToken()) return;
+    try {
+      const res = await API.request("/api/tcs-sync/ensure-today", { method: "POST" });
+      if (res && res.status === "Completed" && res.new_records > 0) {
+        this.toast(`Today's TCS data synced (${res.new_records} new records).`, "success");
+        await this.refreshAllData();
+      }
+    } catch (e) {
+      console.warn("Auto-sync for today's date skipped/failed:", e.message || e);
+    }
   },
 
   async refreshAllData() {
@@ -137,18 +186,18 @@ const App = {
 
   navigate(viewName) {
     let actualSection = viewName;
-    if (viewName === "daybook-upload" || viewName === "daybook-dashboard") {
+    if (viewName === "daybook-dashboard") {
       actualSection = "daybook";
       const navGroup = document.getElementById("nav-group-daybook");
       if (navGroup) navGroup.classList.add("open");
       if (window.DayBook) {
-        DayBook.switchSubTab(viewName === "daybook-upload" ? "upload" : "dashboard");
+        DayBook.switchSubTab("dashboard");
       }
     } else if (viewName === "daybook") {
       const navGroup = document.getElementById("nav-group-daybook");
       if (navGroup) navGroup.classList.toggle("open");
       if (window.DayBook) {
-        DayBook.switchSubTab(DayBook.currentSubTab || "dashboard");
+        DayBook.switchSubTab("dashboard");
       }
     } else {
       const navGroup = document.getElementById("nav-group-daybook");
@@ -180,15 +229,14 @@ const App = {
     // Update top header title
     const titles = {
       dashboard: "Executive Dashboard",
-      master: "Day Book Master 360° Ledger (Unified Day Book + AP + AR)",
-      daybook: "Day Book Register & Date Validation Dashboard",
-      "daybook-upload": "Day Book Excel Upload & Validation",
-      "daybook-dashboard": "Day Book Register & Date Validation Dashboard",
+      master: "Consolidated Ledger (Day Book + AP + AR)",
+      daybook: "Day Book — Voucher & Approval Audit",
+      "daybook-dashboard": "Day Book — Voucher & Approval Audit",
       ap: "Account Payable (AP) Register",
       ar: "Account Receivable (AR) Register",
       explorer: "Cross-Reference Transaction Explorer",
-      upload: "Upload Daily Excel Files",
-      imports: "Import History & Batch Logs",
+      upload: "TCS iON API Sync (Day Book + AP + AR)",
+      imports: "API Sync History",
       audit: "System Audit Logs",
       users: "User Management"
     };
@@ -220,6 +268,9 @@ const App = {
       this.dtAR.loadData();
     } else if (viewName === "imports") {
       Imports.load();
+      if (typeof Upload !== "undefined" && typeof Upload.loadTcsSyncHistory === "function") {
+        Upload.loadTcsSyncHistory(1);
+      }
     } else if (viewName === "audit") {
       Audit.load();
     } else if (viewName === "users") {

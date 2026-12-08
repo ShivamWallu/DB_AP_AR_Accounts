@@ -112,6 +112,159 @@ const Upload = {
     if (btnSeed) {
       btnSeed.addEventListener("click", () => this.seedInitialFiles());
     }
+
+    this.initTcsSync();
+  },
+
+  historyPage: 1,
+  historyPageSize: 15,
+
+  async initTcsSync() {
+    const btnRefreshHist = document.getElementById("btn-tcs-refresh-history");
+    const btnPrev = document.getElementById("btn-tcs-hist-prev");
+    const btnNext = document.getElementById("btn-tcs-hist-next");
+
+    if (btnRefreshHist) {
+      btnRefreshHist.addEventListener("click", () => this.loadTcsSyncHistory(this.historyPage));
+    }
+    if (btnPrev) {
+      btnPrev.addEventListener("click", () => {
+        if (this.historyPage > 1) this.loadTcsSyncHistory(this.historyPage - 1);
+      });
+    }
+    if (btnNext) {
+      btnNext.addEventListener("click", () => {
+        this.loadTcsSyncHistory(this.historyPage + 1);
+      });
+    }
+  },
+
+  async loadTcsSyncHistory(page = 1) {
+    const tbody = document.getElementById("tcs-sync-history-tbody");
+    const infoEl = document.getElementById("tcs-history-info");
+    const pageLabel = document.getElementById("tcs-history-page-label");
+    const btnPrev = document.getElementById("btn-tcs-hist-prev");
+    const btnNext = document.getElementById("btn-tcs-hist-next");
+    if (!tbody || !API.getToken()) return;
+
+    this.historyPage = page;
+    try {
+      const res = await API.request(`/api/tcs-sync/history?page=${page}&page_size=${this.historyPageSize}`);
+      const items = res.items || [];
+      const total = res.total || 0;
+      const totalPages = res.total_pages || 1;
+
+      if (infoEl) {
+        const start = total === 0 ? 0 : (page - 1) * this.historyPageSize + 1;
+        const end = Math.min(page * this.historyPageSize, total);
+        infoEl.textContent = `Showing ${start}–${end} of ${total} synced date(s)`;
+      }
+      const hitsBadge = document.getElementById("tcs-total-hits-badge");
+      if (hitsBadge) {
+        hitsBadge.textContent = `Total API Hits: ${res.total_sync_hits ?? 0}`;
+      }
+      if (pageLabel) pageLabel.textContent = `Page ${page} of ${totalPages}`;
+      if (btnPrev) btnPrev.disabled = page <= 1;
+      if (btnNext) btnNext.disabled = page >= totalPages;
+
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:1rem; color:#64748b;">No dates synced from TCS iON API yet. Admin can select a date in any register table to sync.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items.map(item => `
+        <tr>
+          <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;"><strong>${item.sync_date}</strong></td>
+          <td style="text-align:right; padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;">${item.daybook_count}</td>
+          <td style="text-align:right; padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;">${item.ap_count}</td>
+          <td style="text-align:right; padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;">${item.ar_count}</td>
+          <td style="text-align:right; padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;">${item.duplicates_skipped}</td>
+          <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;"><span class="badge" style="background:#dcfce7; color:#166534; padding:0.15rem 0.5rem;">${item.status}</span></td>
+          <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9;"><strong>${item.synced_by || "-"}</strong></td>
+          <td style="padding:0.5rem 0.75rem; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${item.synced_at || "—"}</td>
+        </tr>
+      `).join("");
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:1rem; color:#dc2626;">Failed to load sync history: ${err.message}</td></tr>`;
+    }
+  },
+
+  _getTcsParams() {
+    return {
+      from_date: document.getElementById("tcs-from-date")?.value || "",
+      to_date: document.getElementById("tcs-to-date")?.value || "",
+      acc_site_id: document.getElementById("tcs-acc-site-id")?.value || "3",
+      tran_site_id: document.getElementById("tcs-tran-site-id")?.value || "3",
+      force_resync: Boolean(document.getElementById("tcs-force-resync")?.checked)
+    };
+  },
+
+  async checkTcsSyncPlan() {
+    const box = document.getElementById("tcs-sync-status-box");
+    const p = this._getTcsParams();
+    if (!p.from_date || !p.to_date) {
+      App.toast("Please select From Date and To Date.", "warning");
+      return;
+    }
+    try {
+      const qs = API.buildQueryString(p);
+      const plan = await API.request(`/api/tcs-sync/check-plan?${qs}`);
+      if (box) {
+        box.style.display = "block";
+        if (plan.all_already_synced) {
+          box.innerHTML = `<strong style="color:#166534;">All ${plan.total_days} day(s) (${plan.from_date} to ${plan.to_date}) are already synced in local DB.</strong> 0 API calls needed (TCS DB protected).`;
+        } else {
+          const lines = ["Day Book", "AP", "AR"].map(ds => {
+            const d = plan.datasets[ds];
+            return `<div><strong>${ds}:</strong> ${d.already_synced_dates.length} synced, ${d.pending_dates.length} pending (${d.fetch_ranges.length} API call(s))</div>`;
+          }).join("");
+          box.innerHTML = `<div style="margin-bottom:0.35rem;"><strong>Sync Plan (${plan.total_api_calls_needed} total TCS API call(s) needed):</strong></div>${lines}`;
+        }
+      }
+    } catch (err) {
+      App.toast(err.message || "Failed to check sync plan", "error");
+    }
+  },
+
+  async executeTcsSync() {
+    const box = document.getElementById("tcs-sync-status-box");
+    const btnSync = document.getElementById("btn-tcs-sync-now");
+    const p = this._getTcsParams();
+    if (!p.from_date || !p.to_date) {
+      App.toast("Please select From Date and To Date.", "warning");
+      return;
+    }
+    if (btnSync) {
+      btnSync.disabled = true;
+      btnSync.textContent = "Syncing from TCS...";
+    }
+    if (box) {
+      box.style.display = "block";
+      box.innerHTML = "Checking local sync ledger and fetching missing dates from TCS iON (may take 30-60s)...";
+    }
+    try {
+      const res = await API.request("/api/tcs-sync/sync", {
+        method: "POST",
+        body: JSON.stringify(p)
+      });
+      if (box) {
+        box.innerHTML = `<strong>${res.status}:</strong> ${res.message}${res.batch_code ? ` (Batch: <code>${res.batch_code}</code>)` : ""}`;
+      }
+      App.toast(res.message, res.status === "Skipped" ? "info" : "success");
+      this.loadTcsSyncHistory();
+      if (res.status === "Completed" && typeof App.refreshAllData === "function") {
+        App.refreshAllData();
+      }
+    } catch (err) {
+      if (box) {
+        box.innerHTML = `<span style="color:#dc2626;"><strong>Sync Error:</strong> ${err.message}</span>`;
+      }
+      App.toast(err.message || "TCS API sync failed", "error");
+    } finally {
+      if (btnSync) {
+        btnSync.disabled = false;
+        btnSync.textContent = "Sync Missing Dates";
+      }
+    }
   },
 
   async processFileForSlot(file, slotKey, expectedType) {
@@ -601,3 +754,4 @@ const Upload = {
     }
   }
 };
+window.Upload = Upload;

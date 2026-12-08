@@ -1072,15 +1072,15 @@ body.sidebar-collapsed .sidebar-credit-pill {
   position: sticky !important;
   left: 139px !important;
   /* 44px (#) + 95px (Site) = 139px */
-  width: 132px !important;
-  min-width: 132px !important;
-  max-width: 132px !important;
+  width: auto !important;
+  min-width: 170px !important;
+  max-width: none !important;
   box-sizing: border-box !important;
-  padding-left: 6px !important;
-  padding-right: 6px !important;
+  padding-left: 8px !important;
+  padding-right: 10px !important;
   white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
 }
 
 .data-table th.dt-sticky-col-voucher {
@@ -3297,12 +3297,14 @@ body.sidebar-collapsed .main-content {
 }
 
 .meta-field-value {
-  font-size: 1.02rem;
+  font-size: 0.96rem;
   font-weight: 700;
   color: #0f172a;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
   letter-spacing: -0.01em;
 }
 

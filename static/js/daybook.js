@@ -62,38 +62,22 @@ const DayBook = {
   },
 
   switchSubTab(tabName) {
-    this.currentSubTab = tabName;
+    this.currentSubTab = "dashboard";
 
-    // Toggle subviews
-    const uploadView = document.getElementById("daybook-subview-upload");
     const dashboardView = document.getElementById("daybook-subview-dashboard");
-
-    if (uploadView && dashboardView) {
-      if (tabName === "upload") {
-        uploadView.style.display = "block";
-        dashboardView.style.display = "none";
-      } else {
-        uploadView.style.display = "none";
-        dashboardView.style.display = "block";
-      }
+    if (dashboardView) {
+      dashboardView.style.display = "block";
     }
 
-    // Toggle top button active states
     document.querySelectorAll(".daybook-subtab-btn").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.subtab === tabName);
+      btn.classList.toggle("active", btn.dataset.subtab === "dashboard");
     });
 
-    // Toggle sidebar subitem active states
     document.querySelectorAll(".nav-subitem").forEach(item => {
-      const match = (tabName === "upload" && item.dataset.view === "daybook-upload") ||
-                    (tabName === "dashboard" && item.dataset.view === "daybook-dashboard");
-      item.classList.toggle("active", match);
+      item.classList.toggle("active", item.dataset.view === "daybook-dashboard");
     });
 
-    // If switching to dashboard, reload cards and table
-    if (tabName === "dashboard") {
-      this.loadDashboardData();
-    }
+    this.loadDashboardData();
   },
 
   // 2. SETUP TABLE CONTROLLER

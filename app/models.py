@@ -254,3 +254,26 @@ class VoucherVerification(Base):
         Index("idx_verif_dataset_ident", "dataset_type", "identifier_key"),
     )
 
+
+class ApiSyncLog(Base):
+    """Tracks synced dates per dataset & site so TCS iON API is never hit twice for already-fetched dates."""
+    __tablename__ = "api_sync_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sync_date = Column(String(20), index=True, nullable=False)  # YYYY-MM-DD
+    dataset_type = Column(String(50), index=True, nullable=False)  # 'Day Book', 'AP', 'AR'
+    acc_site_id = Column(String(50), index=True, nullable=False)
+    tran_site_id = Column(String(50), index=True, nullable=False)
+    batch_id = Column(Integer, ForeignKey("import_batches.id", ondelete="SET NULL"), nullable=True)
+    records_fetched = Column(Integer, default=0)
+    new_records = Column(Integer, default=0)
+    duplicate_records = Column(Integer, default=0)
+    status = Column(String(50), default="Success")  # Success, Failed
+    error_message = Column(Text, nullable=True)
+    synced_by = Column(String(100), default="System")
+    synced_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("idx_api_sync_lookup", "sync_date", "dataset_type", "acc_site_id", "tran_site_id", unique=True),
+    )
+
