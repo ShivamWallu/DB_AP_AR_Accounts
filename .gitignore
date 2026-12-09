@@ -1,12 +1,32 @@
+# Python & Virtual Environment
 __pycache__/
 *.py[cod]
 *$py.class
+venv/
+.venv/
+.pytest_cache/
+
+# Environment & Secrets (never commit real .env files; keep .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local Databases, Backups, Uploads & Logs
 *.db
 *.db-shm
 *.db-wal
-.env
-venv/
-.pytest_cache/
+*.sqlite
+*.sqlite3
+*.bak
+*.log
+backups/
+uploads/
+
+# IDE & OS
 .vscode/
 .idea/
 ~$*
+.DS_Store
+Thumbs.db

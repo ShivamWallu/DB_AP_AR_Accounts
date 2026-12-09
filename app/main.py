@@ -2,7 +2,7 @@ import os
 import threading
 import time
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -17,7 +17,7 @@ from app.routers import (
 from app.models import ImportBatch, User, DayBookRecord
 from app.services.upload_service import cleanup_old_batches
 from app.services.retention_service import run_retention_lifecycle
-from app.config import BASE_DIR, RETENTION_AUTO_ENABLED
+from app.config import BASE_DIR, RETENTION_AUTO_ENABLED, CORS_ORIGINS, ENABLE_API_DOCS
 
 # Ensure DB tables and default users exist immediately
 init_db()
@@ -80,17 +80,30 @@ app = FastAPI(
     title="Excel Data Management, Filtering & Historical Log System",
     description="Enterprise Web-Based Excel Data Management & Analysis System for Day Book, AP, and AR",
     version="1.0.0",
+    docs_url="/docs" if ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
     lifespan=lifespan
 )
 
-# CORS Configuration
+# CORS Configuration (strictly scoped to configured origins)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    return response
 
 # Include Routers
 app.include_router(auth_router.router)

@@ -5,9 +5,11 @@ services:
     build: .
     container_name: excel_data_app
     restart: always
+    env_file:
+      - .env
     environment:
-      - DATABASE_URL=postgresql://excel_user:SecurePassword2026@postgres:5432/excel_db
-      - SECRET_KEY=production-secure-jwt-secret-key-shivam-ai-2026-aws
+      - DATABASE_URL=postgresql://excel_user:${POSTGRES_PASSWORD:-changeme}@postgres:5432/excel_db
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
       - ACCESS_TOKEN_EXPIRE_MINUTES=1440
     volumes:
       - app_uploads:/app/uploads
