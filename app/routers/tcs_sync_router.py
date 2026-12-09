@@ -33,6 +33,7 @@ class TCSSyncRequest(BaseModel):
 
 class TCSEnsureDateRequest(BaseModel):
     target_date: str
+    dataset: Optional[str] = None
     acc_site_id: Optional[str] = TCS_ION_DEFAULT_ACC_SITE_ID
     tran_site_id: Optional[str] = TCS_ION_DEFAULT_TRAN_SITE_ID
 
@@ -143,6 +144,7 @@ def ensure_date_synced(
     """
     d_target = _parse_iso_date(payload.target_date, "target_date")
     ip = req.client.host if req and req.client else None
+    ds_filter = [payload.dataset] if payload.dataset in ("Day Book", "AP", "AR") else None
     try:
         return sync_from_tcs_api(
             db=db,
@@ -153,6 +155,8 @@ def ensure_date_synced(
             tran_site_id=payload.tran_site_id or TCS_ION_DEFAULT_TRAN_SITE_ID,
             force_resync=False,
             ip_address=ip,
+            datasets_filter=ds_filter,
+            recheck_empty=True,
         )
     except RuntimeError as e:
         return {"status": "InProgress", "message": str(e), "api_calls_made": 0}

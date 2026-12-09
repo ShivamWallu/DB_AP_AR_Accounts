@@ -112,11 +112,19 @@ const DayBook = {
   async loadSummaryCards() {
     try {
       const params = {};
-      // If table controller has active search/site, forward to stats
+      // Forward active date, batch, search, site, voucherType, approver to stats
       if (this.dtController) {
         if (this.dtController.site) params.site = this.dtController.site;
         if (this.dtController.voucherType) params.voucher_type = this.dtController.voucherType;
+        if (this.dtController.approvedBy) params.approved_by = this.dtController.approvedBy;
         if (this.dtController.search) params.search = this.dtController.search;
+        if (this.dtController.batchId) params.batch_id = this.dtController.batchId;
+        if (this.dtController.dateFrom) params.date_from = this.dtController.dateFrom;
+        if (this.dtController.dateTo) params.date_to = this.dtController.dateTo;
+      } else if (window.App && App.globalSelectedDate) {
+        params.date_from = App.globalSelectedDate;
+        params.date_to = App.globalSelectedDate;
+        params.batch_id = "all";
       }
 
       const res = await API.getDayBookStats(params);

@@ -1334,34 +1334,41 @@ class DataTableController {
         if (val) {
           this.batchId = "all";
           if (batchSelect) batchSelect.value = "all";
-          this.showLoading(`Checking SQLite & syncing records for ${displayVal}...`);
-          try {
-            if (window.API && API.getToken()) {
-              const syncRes = await API.request("/api/tcs-sync/ensure-date", {
-                method: "POST",
-                body: JSON.stringify({ target_date: val })
-              });
-              if (syncRes && syncRes.status === "Completed") {
-                const warnList = syncRes.warnings ? Object.entries(syncRes.warnings) : [];
-                if (warnList.length > 0) {
-                  this._lastSyncWarning = warnList.map(([k, v]) => `${k}: ${v}`).join(" | ");
-                }
-                if (syncRes.new_records > 0 && window.App && App.toast) {
-                  App.toast(`Synced ${displayVal} from TCS API (${syncRes.new_records} new records).`, "success");
-                }
-              } else if (syncRes && syncRes.status === "Unavailable") {
-                this._lastSyncWarning = syncRes.message || "TCS API unavailable";
-                if (window.App && App.toast) {
-                  App.toast(`Showing local DB for ${displayVal} (${this._lastSyncWarning})`, "warning");
+          const steps = ["Day Book", "AP", "AR"];
+          const warnings = [];
+          let totalNewSynced = 0;
+
+          for (let i = 0; i < steps.length; i++) {
+            const dsName = steps[i];
+            this.showLoading(`(${i + 1}/4) Checking SQLite & syncing ${dsName} for ${displayVal}...`);
+            try {
+              if (window.API && API.getToken()) {
+                const syncRes = await API.request("/api/tcs-sync/ensure-date", {
+                  method: "POST",
+                  body: JSON.stringify({ target_date: val, dataset: dsName })
+                });
+                if (syncRes && syncRes.status === "Completed") {
+                  totalNewSynced += (syncRes.new_records || 0);
+                  const warnList = syncRes.warnings ? Object.entries(syncRes.warnings) : [];
+                  warnList.forEach(([k, v]) => warnings.push(`${k}: ${v}`));
+                } else if (syncRes && syncRes.status === "Unavailable") {
+                  warnings.push(`${dsName}: ${syncRes.message || "API unavailable"}`);
                 }
               }
-            }
-          } catch (err) {
-            this._lastSyncWarning = err.message || "TCS API sync failed";
-            if (window.App && App.toast) {
-              App.toast(`Showing local DB for ${displayVal} (TCS API: ${err.message})`, "warning");
+            } catch (err) {
+              warnings.push(`${dsName}: ${err.message || "Sync failed"}`);
             }
           }
+
+          if (warnings.length > 0) {
+            this._lastSyncWarning = warnings.join(" | ");
+            if (window.App && App.toast) {
+              App.toast(`Partial sync for ${displayVal}: ${this._lastSyncWarning}`, "warning");
+            }
+          } else if (totalNewSynced > 0 && window.App && App.toast) {
+            App.toast(`Synced ${displayVal} (${totalNewSynced} new records across Day Book, AP, AR).`, "success");
+          }
+          this.showLoading(`(4/4) Building Consolidated Ledger for ${displayVal}...`);
         }
         if (window.App && typeof App.refreshFilterOptions === "function") {
           await App.refreshFilterOptions(val);

@@ -133,6 +133,8 @@ def check_sync_plan(
     acc_site_id: str = TCS_ION_DEFAULT_ACC_SITE_ID,
     tran_site_id: str = TCS_ION_DEFAULT_TRAN_SITE_ID,
     force_resync: bool = False,
+    datasets_filter: Optional[List[str]] = None,
+    recheck_empty: bool = False,
 ) -> Dict[str, Any]:
     """
     Inspect local api_sync_logs to determine which dates are already cached in our DB
@@ -151,7 +153,8 @@ def check_sync_plan(
         )
 
     day_strs = [d.strftime("%Y-%m-%d") for d in all_days]
-    datasets = ["Day Book", "AP", "AR"]
+    all_datasets = ["Day Book", "AP", "AR"]
+    datasets = [ds for ds in all_datasets if not datasets_filter or ds in datasets_filter]
 
     existing_logs = (
         db.query(ApiSyncLog)
@@ -163,12 +166,26 @@ def check_sync_plan(
         )
         .all()
     )
-    synced_map: Dict[str, set] = {ds: set() for ds in datasets}
+    table_counts = {
+        "Day Book": db.query(DayBookRecord.id).limit(1).count(),
+        "AP": db.query(APRecord.id).limit(1).count(),
+        "AR": db.query(ARRecord.id).limit(1).count(),
+    }
+    synced_map: Dict[str, set] = {ds: set() for ds in all_datasets}
     for log in existing_logs:
         if log.dataset_type in synced_map:
+            # If recheck_empty=True and previous sync logged 0 rows, allow re-checking TCS API
+            if recheck_empty and (log.records_fetched or 0) == 0:
+                continue
+            # If log says records were fetched but local table is empty, force re-sync
+            if (log.records_fetched or 0) > 0 and table_counts.get(log.dataset_type, 0) == 0:
+                continue
             synced_map[log.dataset_type].add(log.sync_date)
 
-    plan_by_dataset = {}
+    plan_by_dataset = {
+        ds: {"already_synced_dates": [], "pending_dates": [], "fetch_ranges": []}
+        for ds in all_datasets
+    }
     total_api_calls_needed = 0
     for ds in datasets:
         if force_resync:
@@ -450,6 +467,8 @@ def sync_from_tcs_api(
     tran_site_id: str = TCS_ION_DEFAULT_TRAN_SITE_ID,
     force_resync: bool = False,
     ip_address: Optional[str] = None,
+    datasets_filter: Optional[List[str]] = None,
+    recheck_empty: bool = False,
 ) -> Dict[str, Any]:
     """
     Sync Day Book, AP, and AR from TCS iON APIs for the requested date range.
@@ -462,7 +481,9 @@ def sync_from_tcs_api(
 
     try:
         plan = check_sync_plan(
-            db, from_date, to_date, acc_site_id, tran_site_id, force_resync=force_resync
+            db, from_date, to_date, acc_site_id, tran_site_id,
+            force_resync=force_resync, datasets_filter=datasets_filter,
+            recheck_empty=recheck_empty,
         )
         if plan["all_already_synced"]:
             return {
