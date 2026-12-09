@@ -863,12 +863,15 @@ class DataTableController {
             </button>
           </div>
         </div>
-        <div class="filter-group filter-group-date" style="flex: 1; min-width: 145px; max-width: 175px;">
+        <div class="filter-group filter-group-date" style="flex: 0 0 auto; min-width: 215px; max-width: 250px;">
           <label class="filter-label">Date (Global)</label>
-          <div class="dt-date-wrapper" title="Select any past/today date to view across all 4 tabs (Admin auto-syncs from TCS API if not cached)">
-            <span class="dt-date-display-text">Select Date</span>
-            <svg class="dt-date-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-            <input type="date" class="form-control dt-date-filter" max="${new Date().toISOString().slice(0, 10)}" />
+          <div class="dt-date-control-row">
+            <div class="dt-date-wrapper" title="Select any past/today date, then click Submit to load & sync across all 4 tabs">
+              <span class="dt-date-display-text">Select Date</span>
+              <svg class="dt-date-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              <input type="date" class="form-control dt-date-filter" max="${new Date().toISOString().slice(0, 10)}" />
+            </div>
+            <button type="button" class="btn btn-primary btn-sm dt-date-submit" title="Submit selected date to sync & load tables">Submit</button>
           </div>
         </div>
       </div>
@@ -1281,10 +1284,11 @@ class DataTableController {
     // Batch filter (if present)
     const batchSelect = container.querySelector(".dt-batch-filter");
 
-    // Date filter (Admin auto-syncs missing dates from TCS API; Employee filters local DB only; future dates blocked)
+    // Date filter (select date -> click Submit to sync SQLite/API & load all 4 tabs; future dates blocked)
     const dateInput = container.querySelector(".dt-date-filter");
     const dateDisplay = container.querySelector(".dt-date-display-text");
     const dateWrapper = container.querySelector(".dt-date-wrapper");
+    const dateSubmitBtn = container.querySelector(".dt-date-submit");
     const syncDateDisplay = (isoVal) => {
       if (!dateDisplay) return;
       dateDisplay.textContent = (isoVal && window.App && App.formatDisplayDate)
@@ -1298,34 +1302,35 @@ class DataTableController {
         }
       });
     }
-    if (dateInput) {
-      if (window.App && App.globalSelectedDate) {
-        dateInput.value = App.globalSelectedDate;
-        syncDateDisplay(App.globalSelectedDate);
+    const applySelectedGlobalDate = async () => {
+      if (!dateInput) return;
+      let val = dateInput.value;
+      const todayStr = new Date().toISOString().slice(0, 10);
+      if (!val && window.App && App.defaultDate) {
+        val = App.defaultDate;
+        dateInput.value = val;
       }
-      dateInput.addEventListener("change", async (e) => {
-        let val = e.target.value;
-        const todayStr = new Date().toISOString().slice(0, 10);
-        if (!val && window.App && App.defaultDate) {
-          val = App.defaultDate;
-          e.target.value = val;
+      if (val && val > todayStr) {
+        dateInput.value = "";
+        syncDateDisplay("");
+        if (window.App && App.toast) {
+          App.toast("Future dates cannot be selected or synced.", "warning");
         }
-        if (val && val > todayStr) {
-          e.target.value = "";
-          syncDateDisplay("");
-          if (window.App && App.toast) {
-            App.toast("Future dates cannot be selected or synced.", "warning");
-          }
-          return;
-        }
-        syncDateDisplay(val);
-        if (window.App && typeof App.updateActiveDatePill === "function") {
-          App.updateActiveDatePill(val);
-        }
-        this.dateFrom = val || "";
-        this.dateTo = val || "";
-        const displayVal = (val && window.App && App.formatDisplayDate) ? App.formatDisplayDate(val) : val;
-        this._lastSyncWarning = "";
+        return;
+      }
+      syncDateDisplay(val);
+      if (window.App && typeof App.updateActiveDatePill === "function") {
+        App.updateActiveDatePill(val);
+      }
+      this.dateFrom = val || "";
+      this.dateTo = val || "";
+      const displayVal = (val && window.App && App.formatDisplayDate) ? App.formatDisplayDate(val) : val;
+      this._lastSyncWarning = "";
+      if (dateSubmitBtn) {
+        dateSubmitBtn.disabled = true;
+        dateSubmitBtn.textContent = "Loading...";
+      }
+      try {
         if (val) {
           this.batchId = "all";
           if (batchSelect) batchSelect.value = "all";
@@ -1364,8 +1369,43 @@ class DataTableController {
         this.page = 1;
         await this.loadData();
         if (window.App && typeof App.setGlobalDate === "function") {
-          App.setGlobalDate(val, this);
+          await App.setGlobalDate(val, this);
         }
+      } finally {
+        if (dateSubmitBtn) {
+          dateSubmitBtn.disabled = false;
+          dateSubmitBtn.textContent = "Submit";
+        }
+      }
+    };
+    if (dateInput) {
+      if (window.App && App.globalSelectedDate) {
+        dateInput.value = App.globalSelectedDate;
+        syncDateDisplay(App.globalSelectedDate);
+      }
+      dateInput.addEventListener("change", () => {
+        const val = dateInput.value;
+        const todayStr = new Date().toISOString().slice(0, 10);
+        if (val && val > todayStr) {
+          dateInput.value = "";
+          syncDateDisplay("");
+          if (window.App && App.toast) {
+            App.toast("Future dates cannot be selected or synced.", "warning");
+          }
+          return;
+        }
+        syncDateDisplay(val);
+      });
+      dateInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applySelectedGlobalDate();
+        }
+      });
+    }
+    if (dateSubmitBtn) {
+      dateSubmitBtn.addEventListener("click", () => {
+        applySelectedGlobalDate();
       });
     }
 

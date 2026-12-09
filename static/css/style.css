@@ -1348,6 +1348,32 @@ body.sidebar-collapsed .sidebar-credit-pill {
   background: #ffffff;
 }
 
+.dt-date-control-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.dt-date-control-row .dt-date-wrapper {
+  flex: 1;
+  min-width: 125px;
+}
+
+.dt-date-submit {
+  height: 36px;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  border-radius: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dt-date-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 /* Custom Formatted Date Picker Overlay (ensures DD/MMM/YYYY display across all browsers) */
 .dt-date-wrapper {
   position: relative;
