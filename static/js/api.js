@@ -154,8 +154,9 @@ const API = {
   },
 
   // Filters Endpoints
-  async getFilterOptions() {
-    return await this.request("/api/data/filters");
+  async getFilterOptions(params = {}) {
+    const qs = this.buildQueryString(params);
+    return await this.request(qs ? `/api/data/filters?${qs}` : "/api/data/filters");
   },
 
   async getMaster(params = {}) {

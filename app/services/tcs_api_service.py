@@ -509,21 +509,26 @@ def sync_from_tcs_api(
         total_new = 0
         total_duplicates = 0
         dataset_summary: Dict[str, Any] = {}
+        dataset_errors: Dict[str, str] = {}
 
         # Existing hashes for deduplication
         existing_db_hashes = {h for (h,) in db.query(DayBookRecord.row_hash).all()}
         existing_ap_hashes = {h for (h,) in db.query(APRecord.row_hash).all()}
         existing_ar_hashes = {h for (h,) in db.query(ARRecord.row_hash).all()}
 
-        # 1. Day Book
+        # 1. Day Book (uses fromDateBinding & toDateBinding)
         db_ranges = plan["datasets"]["Day Book"]["fetch_ranges"]
         db_fetched_rows = []
-        for rng in db_ranges:
-            r_from = datetime.strptime(rng["from_date"], "%Y-%m-%d").date()
-            r_to = datetime.strptime(rng["to_date"], "%Y-%m-%d").date()
-            raw_api_rows = _fetch_tcs_endpoint("Day Book", r_from, r_to, acc_site_id, tran_site_id)
-            api_calls_made += 1
-            db_fetched_rows.extend(normalize_daybook_api_rows(raw_api_rows))
+        if db_ranges:
+            try:
+                for rng in db_ranges:
+                    r_from = datetime.strptime(rng["from_date"], "%Y-%m-%d").date()
+                    r_to = datetime.strptime(rng["to_date"], "%Y-%m-%d").date()
+                    raw_api_rows = _fetch_tcs_endpoint("Day Book", r_from, r_to, acc_site_id, tran_site_id)
+                    api_calls_made += 1
+                    db_fetched_rows.extend(normalize_daybook_api_rows(raw_api_rows))
+            except Exception as ex:
+                dataset_errors["Day Book"] = str(ex)
 
         db_new_objs = []
         db_dups = 0
@@ -567,15 +572,19 @@ def sync_from_tcs_api(
             "duplicates_skipped": db_dups,
         }
 
-        # 2. AP
+        # 2. AP (uses fromDate & toDate)
         ap_ranges = plan["datasets"]["AP"]["fetch_ranges"]
         ap_fetched_rows = []
-        for rng in ap_ranges:
-            r_from = datetime.strptime(rng["from_date"], "%Y-%m-%d").date()
-            r_to = datetime.strptime(rng["to_date"], "%Y-%m-%d").date()
-            raw_api_rows = _fetch_tcs_endpoint("AP", r_from, r_to, acc_site_id, tran_site_id)
-            api_calls_made += 1
-            ap_fetched_rows.extend(normalize_ap_api_rows(raw_api_rows))
+        if ap_ranges:
+            try:
+                for rng in ap_ranges:
+                    r_from = datetime.strptime(rng["from_date"], "%Y-%m-%d").date()
+                    r_to = datetime.strptime(rng["to_date"], "%Y-%m-%d").date()
+                    raw_api_rows = _fetch_tcs_endpoint("AP", r_from, r_to, acc_site_id, tran_site_id)
+                    api_calls_made += 1
+                    ap_fetched_rows.extend(normalize_ap_api_rows(raw_api_rows))
+            except Exception as ex:
+                dataset_errors["AP"] = str(ex)
 
         ap_new_objs = []
         ap_dups = 0
@@ -625,15 +634,19 @@ def sync_from_tcs_api(
             "duplicates_skipped": ap_dups,
         }
 
-        # 3. AR
+        # 3. AR (uses fromDate & toDate)
         ar_ranges = plan["datasets"]["AR"]["fetch_ranges"]
         ar_fetched_rows = []
-        for rng in ar_ranges:
-            r_from = datetime.strptime(rng["from_date"], "%Y-%m-%d").date()
-            r_to = datetime.strptime(rng["to_date"], "%Y-%m-%d").date()
-            raw_api_rows = _fetch_tcs_endpoint("AR", r_from, r_to, acc_site_id, tran_site_id)
-            api_calls_made += 1
-            ar_fetched_rows.extend(normalize_ar_api_rows(raw_api_rows))
+        if ar_ranges:
+            try:
+                for rng in ar_ranges:
+                    r_from = datetime.strptime(rng["from_date"], "%Y-%m-%d").date()
+                    r_to = datetime.strptime(rng["to_date"], "%Y-%m-%d").date()
+                    raw_api_rows = _fetch_tcs_endpoint("AR", r_from, r_to, acc_site_id, tran_site_id)
+                    api_calls_made += 1
+                    ar_fetched_rows.extend(normalize_ar_api_rows(raw_api_rows))
+            except Exception as ex:
+                dataset_errors["AR"] = str(ex)
 
         ar_new_objs = []
         ar_dups = 0
@@ -679,14 +692,22 @@ def sync_from_tcs_api(
             "duplicates_skipped": ar_dups,
         }
 
+        # If every pending dataset failed, abort without marking anything Success
+        pending_datasets = [ds for ds in ("Day Book", "AP", "AR") if plan["datasets"][ds]["fetch_ranges"]]
+        if pending_datasets and len(dataset_errors) == len(pending_datasets):
+            err_summary = "; ".join(f"{k}: {v}" for k, v in dataset_errors.items())
+            raise ValueError(err_summary)
+
         batch.total_rows = total_rows
         batch.new_records = total_new
         batch.duplicate_records = total_duplicates
-        batch.status = "Completed"
+        batch.status = "Completed" if not dataset_errors else "Partial"
 
-        # Record all newly synced dates in api_sync_logs so they are never fetched again
+        # Record synced dates in api_sync_logs (only mark Success for datasets without errors)
         for ds in ("Day Book", "AP", "AR"):
             ds_summary = dataset_summary[ds]
+            ds_err = dataset_errors.get(ds)
+            ds_status = "Failed" if ds_err else "Success"
             for d_str in plan["datasets"][ds]["pending_dates"]:
                 existing_log = (
                     db.query(ApiSyncLog)
@@ -703,8 +724,8 @@ def sync_from_tcs_api(
                     existing_log.records_fetched = ds_summary["fetched"]
                     existing_log.new_records = ds_summary["inserted"]
                     existing_log.duplicate_records = ds_summary["duplicates_skipped"]
-                    existing_log.status = "Success"
-                    existing_log.error_message = None
+                    existing_log.status = ds_status
+                    existing_log.error_message = ds_err
                     existing_log.synced_by = current_user.username
                     existing_log.synced_at = now
                 else:
@@ -718,7 +739,8 @@ def sync_from_tcs_api(
                             records_fetched=ds_summary["fetched"],
                             new_records=ds_summary["inserted"],
                             duplicate_records=ds_summary["duplicates_skipped"],
-                            status="Success",
+                            status=ds_status,
+                            error_message=ds_err,
                             synced_by=current_user.username,
                             synced_at=now,
                         )
@@ -753,6 +775,7 @@ def sync_from_tcs_api(
             "new_records": total_new,
             "duplicate_records": total_duplicates,
             "datasets": dataset_summary,
+            "warnings": dataset_errors,
             "plan": plan,
         }
     except Exception as e:

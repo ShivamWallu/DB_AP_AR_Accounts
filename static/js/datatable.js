@@ -183,6 +183,16 @@ const VerificationManager = {
   _eventSource: null,
   _broadcastChannel: null,
   _lastHash: "",
+  _pendingOps: new Map(),
+  _syncEpoch: 0,
+
+  _getIdent(rowId, voucherNo) {
+    return (voucherNo && voucherNo !== "—" && voucherNo !== "null" && voucherNo !== "None") ? String(voucherNo) : String(rowId);
+  },
+
+  isPending(datasetType, rowId, voucherNo) {
+    return this._pendingOps.has(this._getIdent(rowId, voucherNo));
+  },
 
   async init() {
     if (this._initialized) return;
@@ -205,6 +215,8 @@ const VerificationManager = {
     if (!evt || !evt.type || evt.type === "connected") return;
     const vNo = evt.voucher_number;
     const ident = (vNo && vNo !== "—" && vNo !== "null" && vNo !== "None") ? vNo : evt.record_id;
+    if (this._pendingOps.has(String(ident))) return;
+    this._syncEpoch++;
     const key = evt.identifier_key || `voucher_verified_${evt.dataset_type}_${ident}`;
 
     if (evt.type === "verified" && evt.data) {
@@ -298,10 +310,13 @@ const VerificationManager = {
   },
 
   async loadFromServer(silent = true) {
+    if (this._pendingOps.size > 0) return;
+    const startEpoch = this._syncEpoch;
     try {
       const token = API.getToken();
       if (!token) return;
       const res = await API.getVerifications();
+      if (this._pendingOps.size > 0 || startEpoch !== this._syncEpoch) return;
       if (res && res.verifications) {
         this._loadedFromServer = true;
         const hash = JSON.stringify(res.verifications);
@@ -445,7 +460,12 @@ const VerificationManager = {
   async toggleVerify(datasetType, rowId, voucherNo, onOptimisticUpdate = null) {
     const user = API.getUser();
     const userName = this.formatVerifierName(user.fullName || user.username, user.role);
-    const ident = (voucherNo && voucherNo !== "—" && voucherNo !== "null" && voucherNo !== "None") ? voucherNo : rowId;
+    const ident = this._getIdent(rowId, voucherNo);
+    const opKey = String(ident);
+    if (this._pendingOps.has(opKey)) {
+      return this.isVerified(datasetType, rowId, voucherNo);
+    }
+
     const key = this.getStorageKey(datasetType, rowId, voucherNo);
     const current = this.isVerified(datasetType, rowId, voucherNo);
 
@@ -461,6 +481,10 @@ const VerificationManager = {
       const ok = window.confirm(`Are you sure you want to unverify voucher ${ident}?`);
       if (!ok) return current;
     }
+
+    const requestedAction = current ? "unverify" : "verify";
+    this._pendingOps.set(opKey, { action: requestedAction, startedAt: Date.now() });
+    this._syncEpoch++;
 
     const candidates = [
       `voucher_verified_${datasetType}_${ident}`,
@@ -484,15 +508,19 @@ const VerificationManager = {
         verified_by_username: user.username || "",
         role: user.role || "User",
         timestamp: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        date: now.toLocaleDateString(),
+        date: (window.App && App.formatDisplayDate) ? App.formatDisplayDate(now.toISOString().slice(0, 10)) : now.toLocaleDateString(),
         voucher_number: voucherNo,
         dataset_type: datasetType,
         record_id: rowId
       };
       this._cache[key] = localData;
       if (voucherNo) {
-        this._cache[`voucher_${voucherNo}`] = localData;
-        this._cache[`voucher_verified_master_${voucherNo}`] = localData;
+        const cleanVNo = String(voucherNo).trim();
+        this._cache[`voucher_${cleanVNo}`] = localData;
+        this._cache[`voucher_verified_master_${cleanVNo}`] = localData;
+        this._cache[`voucher_verified_daybook_${cleanVNo}`] = localData;
+        this._cache[`voucher_verified_ap_${cleanVNo}`] = localData;
+        this._cache[`voucher_verified_ar_${cleanVNo}`] = localData;
       }
       try {
         localStorage.setItem(key, JSON.stringify(localData));
@@ -509,7 +537,6 @@ const VerificationManager = {
     }));
 
     // Sync with backend asynchronously without blocking UI
-    const requestedAction = current ? "unverify" : "verify";
     try {
       const resp = await API.toggleVerification({
         dataset_type: datasetType,
@@ -587,6 +614,9 @@ const VerificationManager = {
       }));
       App.toast((err.message || "Verification update rejected by server").replace(/System Administrator/gi, "Admin"), "error");
       return current || null;
+    } finally {
+      this._pendingOps.delete(opKey);
+      this._syncEpoch++;
     }
   },
 
@@ -653,7 +683,10 @@ class DataTableController {
     this.availableVTypes = []; // All unique voucher types from server
     this.voucherSubtype = "";
     this.registerType = "";
-    this.batchId = "";
+    const initialDate = (window.App && App.globalSelectedDate) ? App.globalSelectedDate : "";
+    this.dateFrom = initialDate;
+    this.dateTo = initialDate;
+    this.batchId = initialDate ? "all" : "";
     this.verifyStatus = "all"; // 'all', 'verified', 'pending'
     this.approvedBy = "";
     this.selectedApprovers = []; // Array of active approvers for Multi-Select
@@ -698,24 +731,6 @@ class DataTableController {
           const freshBtn = tempDiv.firstElementChild;
           if (btn.className !== freshBtn.className || btn.innerHTML.trim() !== freshBtn.innerHTML.trim()) {
             parent.innerHTML = newHtml;
-            const bindUpdatedBtn = () => {
-              const updatedBtn = parent.querySelector(".btn-verify-badge");
-              if (!updatedBtn) return;
-              updatedBtn.onclick = async (e) => {
-                e.stopPropagation();
-                updatedBtn.style.opacity = '0.6';
-                updatedBtn.style.pointerEvents = 'none';
-                try {
-                  await VerificationManager.toggleVerify(ds, rId, vNo);
-                  parent.innerHTML = VerificationManager.renderButton(row, ds);
-                  bindUpdatedBtn();
-                } catch (_) {
-                  updatedBtn.style.opacity = '1';
-                  updatedBtn.style.pointerEvents = 'auto';
-                }
-              };
-            };
-            bindUpdatedBtn();
           }
         }
       });
@@ -848,9 +863,13 @@ class DataTableController {
             </button>
           </div>
         </div>
-        <div class="filter-group filter-group-date" style="flex: 1; min-width: 135px; max-width: 165px;">
+        <div class="filter-group filter-group-date" style="flex: 1; min-width: 145px; max-width: 175px;">
           <label class="filter-label">Date (Global)</label>
-          <input type="date" class="form-control dt-date-filter" max="${new Date().toISOString().slice(0, 10)}" title="Select any past/today date to view across all 4 tabs (Admin auto-syncs from TCS API if not cached)" />
+          <div class="dt-date-wrapper" title="Select any past/today date to view across all 4 tabs (Admin auto-syncs from TCS API if not cached)">
+            <span class="dt-date-display-text">Select Date</span>
+            <svg class="dt-date-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+            <input type="date" class="form-control dt-date-filter" max="${new Date().toISOString().slice(0, 10)}" />
+          </div>
         </div>
       </div>
 
@@ -1259,9 +1278,31 @@ class DataTableController {
     });
 
 
+    // Batch filter (if present)
+    const batchSelect = container.querySelector(".dt-batch-filter");
+
     // Date filter (Admin auto-syncs missing dates from TCS API; Employee filters local DB only; future dates blocked)
     const dateInput = container.querySelector(".dt-date-filter");
+    const dateDisplay = container.querySelector(".dt-date-display-text");
+    const dateWrapper = container.querySelector(".dt-date-wrapper");
+    const syncDateDisplay = (isoVal) => {
+      if (!dateDisplay) return;
+      dateDisplay.textContent = (isoVal && window.App && App.formatDisplayDate)
+        ? App.formatDisplayDate(isoVal)
+        : (isoVal || "Select Date");
+    };
+    if (dateWrapper && dateInput) {
+      dateWrapper.addEventListener("click", () => {
+        if (typeof dateInput.showPicker === "function") {
+          try { dateInput.showPicker(); } catch (_) { }
+        }
+      });
+    }
     if (dateInput) {
+      if (window.App && App.globalSelectedDate) {
+        dateInput.value = App.globalSelectedDate;
+        syncDateDisplay(App.globalSelectedDate);
+      }
       dateInput.addEventListener("change", async (e) => {
         let val = e.target.value;
         const todayStr = new Date().toISOString().slice(0, 10);
@@ -1271,46 +1312,63 @@ class DataTableController {
         }
         if (val && val > todayStr) {
           e.target.value = "";
+          syncDateDisplay("");
           if (window.App && App.toast) {
             App.toast("Future dates cannot be selected or synced.", "warning");
           }
           return;
         }
+        syncDateDisplay(val);
+        if (window.App && typeof App.updateActiveDatePill === "function") {
+          App.updateActiveDatePill(val);
+        }
         this.dateFrom = val || "";
         this.dateTo = val || "";
+        const displayVal = (val && window.App && App.formatDisplayDate) ? App.formatDisplayDate(val) : val;
+        this._lastSyncWarning = "";
         if (val) {
           this.batchId = "all";
           if (batchSelect) batchSelect.value = "all";
-          const userInfo = (window.API && API.getUser) ? API.getUser() : { role: "" };
-          const isAdmin = (userInfo.role || "").toLowerCase() === "admin";
-          if (isAdmin) {
-            try {
-              if (window.API && API.getToken()) {
-                const syncRes = await API.request("/api/tcs-sync/sync", {
-                  method: "POST",
-                  body: JSON.stringify({ from_date: val, to_date: val, force_resync: false })
-                });
-                if (syncRes && syncRes.status === "Completed" && window.App && App.toast) {
-                  App.toast(`Synced ${val} from TCS API (${syncRes.new_records} new records).`, "success");
+          this.showLoading(`Checking SQLite & syncing records for ${displayVal}...`);
+          try {
+            if (window.API && API.getToken()) {
+              const syncRes = await API.request("/api/tcs-sync/ensure-date", {
+                method: "POST",
+                body: JSON.stringify({ target_date: val })
+              });
+              if (syncRes && syncRes.status === "Completed") {
+                const warnList = syncRes.warnings ? Object.entries(syncRes.warnings) : [];
+                if (warnList.length > 0) {
+                  this._lastSyncWarning = warnList.map(([k, v]) => `${k}: ${v}`).join(" | ");
+                }
+                if (syncRes.new_records > 0 && window.App && App.toast) {
+                  App.toast(`Synced ${displayVal} from TCS API (${syncRes.new_records} new records).`, "success");
+                }
+              } else if (syncRes && syncRes.status === "Unavailable") {
+                this._lastSyncWarning = syncRes.message || "TCS API unavailable";
+                if (window.App && App.toast) {
+                  App.toast(`Showing local DB for ${displayVal} (${this._lastSyncWarning})`, "warning");
                 }
               }
-            } catch (err) {
-              if (window.App && App.toast) {
-                App.toast(`Showing local DB for ${val} (TCS API: ${err.message})`, "warning");
-              }
+            }
+          } catch (err) {
+            this._lastSyncWarning = err.message || "TCS API sync failed";
+            if (window.App && App.toast) {
+              App.toast(`Showing local DB for ${displayVal} (TCS API: ${err.message})`, "warning");
             }
           }
         }
+        if (window.App && typeof App.refreshFilterOptions === "function") {
+          await App.refreshFilterOptions(val);
+        }
         this.page = 1;
-        this.loadData();
+        await this.loadData();
         if (window.App && typeof App.setGlobalDate === "function") {
           App.setGlobalDate(val, this);
         }
       });
     }
 
-    // Batch filter (if present)
-    const batchSelect = container.querySelector(".dt-batch-filter");
     if (batchSelect) {
       batchSelect.addEventListener("change", (e) => {
         this.batchId = e.target.value;
@@ -1346,6 +1404,7 @@ class DataTableController {
       this.dateFrom = resetDate;
       this.dateTo = resetDate;
       if (dateInput) dateInput.value = resetDate;
+      syncDateDisplay(resetDate);
       if (window.App && typeof App.setGlobalDate === "function") {
         App.setGlobalDate(resetDate, this);
       }
@@ -1730,10 +1789,13 @@ class DataTableController {
     const container = document.getElementById(this.containerId);
     if (!container) return;
 
-    // Populate Sites (Multi-Select Checkboxes)
+    // Populate Sites (Multi-Select Checkboxes with graceful reset on date change)
     const siteOptionsContainer = container.querySelector(".dt-site-options-list");
     if (siteOptionsContainer && filterData.sites) {
       this.availableSites = filterData.sites;
+      const validSiteSet = new Set(filterData.sites.map(s => String(s).trim().toLowerCase()));
+      this.selectedSites = (this.selectedSites || []).filter(s => validSiteSet.has(String(s).trim().toLowerCase()));
+      this.site = this.selectedSites.join(",");
       siteOptionsContainer.innerHTML = filterData.sites.map(s => {
         const isChecked = this.selectedSites.includes(s);
         return `
@@ -1746,7 +1808,7 @@ class DataTableController {
       this.updateSiteTriggerVisuals();
     }
 
-    // Populate Voucher Types (Multi-Select Checkboxes with Normalization & Deduplication)
+    // Populate Voucher Types (Multi-Select Checkboxes with Normalization, Deduplication & graceful reset)
     const vtypeOptionsContainer = container.querySelector(".dt-vtype-options-list");
     if (vtypeOptionsContainer && filterData.voucher_types) {
       const seenTypes = new Set();
@@ -1762,6 +1824,9 @@ class DataTableController {
       });
       cleanVTypes.sort((a, b) => a.localeCompare(b));
       this.availableVTypes = cleanVTypes;
+      const validVTypeSet = new Set(cleanVTypes.map(v => v.toLowerCase()));
+      this.selectedVTypes = (this.selectedVTypes || []).filter(v => validVTypeSet.has(String(v).trim().toLowerCase()));
+      this.voucherType = this.selectedVTypes.join(",");
       vtypeOptionsContainer.innerHTML = cleanVTypes.map(vt => {
         const isChecked = this.selectedVTypes.includes(vt);
         return `
@@ -1774,18 +1839,24 @@ class DataTableController {
       this.updateVTypeTriggerVisuals();
     }
 
-    // Populate Voucher Subtypes
+    // Populate Voucher Subtypes (with graceful reset)
     const vsubtypeSelect = container.querySelector(".dt-vsubtype-filter");
     if (vsubtypeSelect && filterData.voucher_subtypes) {
+      if (this.voucherSubtype && !filterData.voucher_subtypes.includes(this.voucherSubtype)) {
+        this.voucherSubtype = "";
+      }
       vsubtypeSelect.innerHTML = `<option value="">All Sub-Types</option>` +
         filterData.voucher_subtypes.map(vst => `<option value="${vst}">${vst}</option>`).join("");
       vsubtypeSelect.value = this.voucherSubtype;
     }
 
-    // Populate Approvers (Multi-Select Checkboxes with Special Options)
+    // Populate Approvers (Multi-Select Checkboxes with Special Options & graceful reset)
     const approverOptionsContainer = container.querySelector(".dt-approver-options-list");
     if (approverOptionsContainer && filterData.approvers) {
       this.availableApprovers = filterData.approvers;
+      const validApprSet = new Set(["approved", "pending", ...filterData.approvers.map(a => String(a).trim().toLowerCase())]);
+      this.selectedApprovers = (this.selectedApprovers || []).filter(a => validApprSet.has(String(a).trim().toLowerCase()));
+      this.approvedBy = this.selectedApprovers.join(",");
       const specials = [
         { value: "approved", label: "✓ Approved Only" },
         { value: "pending", label: "⏳ Pending Approval" }
@@ -1844,6 +1915,23 @@ class DataTableController {
     }
   }
 
+  showLoading(message = "Fetching records...") {
+    const tbody = document.querySelector(`#${this.containerId} .dt-tbody`);
+    if (!tbody) return;
+    tbody.style.opacity = "1";
+    tbody.style.pointerEvents = "none";
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="${this.columns.length + 3}" style="text-align: center; padding: 2.5rem 1rem; color: var(--text-secondary);">
+          <div class="dt-loading-box">
+            <span class="dt-loading-spinner"></span>
+            <span class="dt-loading-text">${message}</span>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
   async loadData() {
     if (!API.getToken()) return;
     const container = document.getElementById(this.containerId);
@@ -1853,11 +1941,8 @@ class DataTableController {
     }
 
     const tbody = document.querySelector(`#${this.containerId} .dt-tbody`);
-    if (tbody && (!this.data || this.data.length === 0)) {
-      tbody.innerHTML = `<tr><td colspan="${this.columns.length + 3}" style="text-align: center; padding: 2rem; color: var(--text-muted);">Fetching records...</td></tr>`;
-    } else if (tbody) {
-      tbody.style.opacity = "0.6";
-      tbody.style.pointerEvents = "none";
+    if (tbody) {
+      this.showLoading("Fetching records...");
     }
 
     const params = {
@@ -2136,10 +2221,17 @@ class DataTableController {
     if (!tbody) return;
 
     if (displayedRows.length === 0) {
+      const dispDate = (this.dateFrom && window.App && App.formatDisplayDate) ? App.formatDisplayDate(this.dateFrom) : this.dateFrom;
+      let emptyHtml = "No matching records found.";
+      if (dispDate && this._lastSyncWarning) {
+        emptyHtml = `No records found in local database for <strong>${dispDate}</strong>.<br><span style="display:inline-block; margin-top:0.35rem; font-size:0.82rem; color:#b45309;">TCS API Sync Error: ${this._lastSyncWarning}</span>`;
+      } else if (dispDate) {
+        emptyHtml = `No records found for <strong>${dispDate}</strong>.`;
+      }
       tbody.innerHTML = `
         <tr>
           <td colspan="${this.columns.length + 3}" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">
-            No matching records found.
+            ${emptyHtml}
           </td>
         </tr>
       `;
@@ -2190,7 +2282,8 @@ class DataTableController {
         }
 
         if (col.key === "voucher_date" || col.key === "created_date" || col.key === "approved_date") {
-          return `<td class="${stickyClass} cell-date">${val}</td>`;
+          const dispDate = (window.App && App.formatDisplayDate) ? App.formatDisplayDate(val) : val;
+          return `<td class="${stickyClass} cell-date">${dispDate}</td>`;
         }
 
         if (col.key === "source_tag") {
@@ -2319,7 +2412,8 @@ class DataTableController {
         }
 
         if (col.key === "voucher_date" || col.key === "invoice_date" || col.key === "due_date") {
-          return `<td class="${stickyClass} cell-date">${val}</td>`;
+          const dispDate = (window.App && App.formatDisplayDate) ? App.formatDisplayDate(val) : val;
+          return `<td class="${stickyClass} cell-date">${dispDate}</td>`;
         }
 
         if (typeof val === "string" && val.length > 35) {
@@ -2360,29 +2454,28 @@ class DataTableController {
       });
     });
 
-    // Bind verify action buttons
-    const bindVerifyButtons = (scope) => {
-      scope.querySelectorAll(".btn-verify-badge").forEach(btn => {
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          const ds = btn.dataset.dataset;
-          const rId = btn.dataset.id;
-          const vNo = btn.dataset.voucher;
-          const row = this.data.find(r => String(r.id) === String(rId)) || { id: rId, voucher_number: vNo };
-          const parent = btn.parentElement;
+    // Bind verify action buttons via single delegated listener on tbody (never goes stale)
+    if (!tbody.dataset.verifyClickBound) {
+      tbody.dataset.verifyClickBound = "1";
+      tbody.addEventListener("click", (e) => {
+        const btn = e.target.closest(".btn-verify-badge");
+        if (!btn || btn.disabled) return;
+        e.stopPropagation();
+        const ds = btn.dataset.dataset || this.datasetType;
+        const rId = btn.dataset.id;
+        const vNo = btn.dataset.voucher;
+        const row = this.data.find(r => String(r.id) === String(rId)) || { id: rId, voucher_number: vNo };
+        const parent = btn.parentElement;
 
-          const rerenderCell = () => {
-            if (parent) {
-              parent.innerHTML = VerificationManager.renderButton(row, ds);
-              bindVerifyButtons(parent);
-            }
-          };
-
-          VerificationManager.toggleVerify(ds, rId, vNo, rerenderCell);
+        const rerenderCell = () => {
+          if (parent) {
+            parent.innerHTML = VerificationManager.renderButton(row, ds);
+          }
         };
+
+        VerificationManager.toggleVerify(ds, rId, vNo, rerenderCell);
       });
-    };
-    bindVerifyButtons(tbody);
+    }
 
     // Bind Popover interactions (Party Description, Item Description, Narration)
     this.bindTooltipPopovers(tbody);
@@ -2515,7 +2608,7 @@ class DataTableController {
               </div>
               <div class="meta-field-card">
                 <span class="meta-field-label">Voucher Date</span>
-                <span class="meta-field-value">${record.voucher_date || '—'}</span>
+                <span class="meta-field-value">${(window.App && App.formatDisplayDate) ? App.formatDisplayDate(record.voucher_date) : (record.voucher_date || '—')}</span>
               </div>
               <div class="meta-field-card">
                 <span class="meta-field-label">Voucher Type</span>
@@ -2650,7 +2743,7 @@ class DataTableController {
               </div>
               <div class="meta-field-card">
                 <span class="meta-field-label">Voucher Date</span>
-                <span class="meta-field-value">${record.voucher_date || '—'}</span>
+                <span class="meta-field-value">${(window.App && App.formatDisplayDate) ? App.formatDisplayDate(record.voucher_date) : (record.voucher_date || '—')}</span>
               </div>
               <div class="meta-field-card">
                 <span class="meta-field-label">Voucher Type</span>
@@ -3106,7 +3199,7 @@ class DataTableController {
 
       // Extract unique voucher dates for header display
       const uniqueDates = Array.from(new Set(
-        printRecords.map(r => r.voucher_date).filter(d => d && d !== "—" && d !== "-" && d !== "None" && d !== "null" && d !== "undefined")
+        printRecords.map(r => (window.App && App.formatDisplayDate) ? App.formatDisplayDate(r.voucher_date) : r.voucher_date).filter(d => d && d !== "—" && d !== "-" && d !== "None" && d !== "null" && d !== "undefined")
       ));
       let dateSummary = "All Available Dates";
       if (uniqueDates.length === 1) {

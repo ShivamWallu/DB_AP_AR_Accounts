@@ -72,12 +72,29 @@ def parse_date_only(val: Any) -> Optional[date]:
     if not val_str or val_str.lower() in ("none", "null", "nan", "-", "—", "nat", ""):
         return None
     val_clean = val_str.split(" ")[0].split("T")[0].strip()
-    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%m/%d/%Y", "%d.%m.%Y", "%Y/%m/%d"):
+    for fmt in (
+        "%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%m/%d/%Y",
+        "%d.%m.%Y", "%Y/%m/%d", "%d/%b/%Y", "%d-%b-%Y",
+        "%d/%B/%Y", "%d-%B-%Y"
+    ):
         try:
             return datetime.strptime(val_clean, fmt).date()
         except ValueError:
             continue
     return None
+
+
+def format_date_dd_mmm_yyyy(val: Any) -> Optional[str]:
+    """Format any valid date value into standardized DD/MMM/YYYY (e.g., 12/May/2026)."""
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in ("none", "null", "nan", "-", "—", "nat"):
+        return None
+    parsed = parse_date_only(s)
+    if parsed:
+        return parsed.strftime("%d/%b/%Y")
+    return s
 
 def compute_validation_status(v_raw: Any, c_raw: Any, a_raw: Any) -> str:
     """

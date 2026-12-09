@@ -37,19 +37,28 @@ const App = {
   },
 
   async init() {
-    Auth.init();
-    Upload.init();
-    this.initSidebarState();
-    this.bindNavigation();
-    this.bindModals();
-    if (window.VerificationManager && typeof window.VerificationManager.init === "function") {
-      await window.VerificationManager.init();
+    try {
+      Auth.init();
+      Upload.init();
+      this.initSidebarState();
+      this.bindNavigation();
+      this.bindModals();
+      const initTasks = [this.initDefaultDate()];
+      if (window.VerificationManager && typeof window.VerificationManager.init === "function") {
+        initTasks.push(window.VerificationManager.init());
+      }
+      await Promise.all(initTasks);
+      this.setupDataTables();
+      this.refreshFilterOptions();
+      this.bindCrossReference();
+      this.bindKeyboardNavigation();
+      this.ensureTodaySynced();
+    } catch (err) {
+      console.error("App initialization failed:", err);
+      if (typeof this.toast === "function") {
+        this.toast(`Failed to initialize view: ${err.message || err}`, "error");
+      }
     }
-    this.setupDataTables();
-    this.bindCrossReference();
-    this.bindKeyboardNavigation();
-    this.initDefaultDate();
-    this.ensureTodaySynced();
   },
 
   defaultDate: "",
@@ -68,13 +77,39 @@ const App = {
     }
   },
 
-  formatDisplayDate(isoStr) {
-    if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return isoStr || "—";
-    const [y, m, d] = isoStr.split("-");
-    return `${d}/${m}/${y}`;
+  formatDisplayDate(val) {
+    if (val === null || val === undefined) return "—";
+    const s = String(val).trim();
+    if (!s || s === "—" || s === "-" || s.toLowerCase() === "none" || s.toLowerCase() === "null") return "—";
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const clean = s.split(" ")[0].split("T")[0].trim();
+
+    // YYYY-MM-DD or YYYY/MM/DD
+    let m = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (m) {
+      const y = m[1], mo = parseInt(m[2], 10), d = String(parseInt(m[3], 10)).padStart(2, "0");
+      if (mo >= 1 && mo <= 12) return `${d}/${months[mo - 1]}/${y}`;
+    }
+
+    // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+    m = clean.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+    if (m) {
+      const d = String(parseInt(m[1], 10)).padStart(2, "0"), mo = parseInt(m[2], 10), y = m[3];
+      if (mo >= 1 && mo <= 12) return `${d}/${months[mo - 1]}/${y}`;
+    }
+
+    // DD/MMM/YYYY or DD-MMM-YYYY
+    m = clean.match(/^(\d{1,2})[-/]([A-Za-z]{3})[-/](\d{4})$/);
+    if (m) {
+      const d = String(parseInt(m[1], 10)).padStart(2, "0");
+      const mon = m[2].charAt(0).toUpperCase() + m[2].slice(1, 3).toLowerCase();
+      if (months.includes(mon)) return `${d}/${mon}/${m[3]}`;
+    }
+
+    return s;
   },
 
-  setGlobalDate(dateVal, sourceTable = null) {
+  updateActiveDatePill(dateVal) {
     this.globalSelectedDate = dateVal || "";
     const pill = document.getElementById("global-active-date-pill");
     if (pill) {
@@ -85,6 +120,11 @@ const App = {
         pill.style.display = "none";
       }
     }
+  },
+
+  async setGlobalDate(dateVal, sourceTable = null) {
+    this.updateActiveDatePill(dateVal);
+    await this.refreshFilterOptions(this.globalSelectedDate);
 
     const tables = [this.dtMaster, this.dtDayBook, this.dtAP, this.dtAR];
     tables.forEach(dt => {
@@ -96,6 +136,10 @@ const App = {
       if (c) {
         const inp = c.querySelector(".dt-date-filter");
         if (inp) inp.value = this.globalSelectedDate;
+        const disp = c.querySelector(".dt-date-display-text");
+        if (disp) {
+          disp.textContent = this.globalSelectedDate ? this.formatDisplayDate(this.globalSelectedDate) : "Select Date";
+        }
       }
       if (dt !== sourceTable) {
         dt.page = 1;
@@ -306,10 +350,11 @@ const App = {
     }
   },
 
-  async refreshFilterOptions() {
+  async refreshFilterOptions(targetDate = this.globalSelectedDate) {
     if (!API.getToken()) return;
     try {
-      this.filterData = await API.getFilterOptions();
+      const params = targetDate ? { date_from: targetDate, date_to: targetDate } : {};
+      this.filterData = await API.getFilterOptions(params);
       if (this.dtMaster) this.dtMaster.populateFilterOptions(this.filterData);
       if (this.dtDayBook) this.dtDayBook.populateFilterOptions(this.filterData);
       if (this.dtAP) this.dtAP.populateFilterOptions(this.filterData);
@@ -528,7 +573,7 @@ const App = {
                   ${res.daybook_records.map((r, idx) => `
                     <tr>
                       <td>${r.transaction_site || '—'}</td>
-                      <td>${r.voucher_date || '—'}</td>
+                      <td>${this.formatDisplayDate(r.voucher_date)}</td>
                       <td>${r.voucher_type || '—'}</td>
                       <td>${r.party_description || r.party_code || '—'}</td>
                       <td>${r.account_description || '—'}</td>
@@ -996,6 +1041,8 @@ const App = {
     }, 4000);
   }
 };
+
+window.App = App;
 
 document.addEventListener("DOMContentLoaded", () => {
   App.init();

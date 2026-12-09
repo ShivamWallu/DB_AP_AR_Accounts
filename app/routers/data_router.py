@@ -17,6 +17,7 @@ from app.schemas import (
     FilterOptionsResponse, ToggleVerificationRequest, VerificationListResponse
 )
 from app.auth import get_current_user
+from app.excel_parser import format_date_dd_mmm_yyyy
 from app.services.query_service import (
     query_daybook, query_ap, query_ar, query_master_360, get_filter_options,
     get_cross_referenced_voucher, get_daybook_dashboard_stats
@@ -55,8 +56,13 @@ def _broadcast_verification_event(event_payload: Dict[str, Any]) -> None:
             pass
 
 @router.get("/filters", response_model=FilterOptionsResponse)
-def get_filters(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return get_filter_options(db)
+def get_filters(
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    return get_filter_options(db, date_from=date_from, date_to=date_to)
 
 def _resolve_batch_id(db: Session, batch_id: Optional[str], dataset_type: Optional[str] = None) -> Optional[int]:
     """
@@ -212,7 +218,7 @@ def get_daybook_records(
         # Standard snake_case compatibility aliases
         item["transaction_site"] = r.transaction_site or item.get("Transaction Site")
         item["voucher_number"] = r.voucher_number or item.get("Voucher Number")
-        item["voucher_date"] = r.voucher_date or item.get("Voucher Date")
+        item["voucher_date"] = format_date_dd_mmm_yyyy(r.voucher_date or item.get("Voucher Date"))
         item["voucher_type"] = r.voucher_type or item.get("Voucher Type")
         item["voucher_status"] = r.voucher_status or item.get("Voucher Status")
         item["party_code"] = r.party_code or item.get("Party Code")
@@ -221,10 +227,10 @@ def get_daybook_records(
         item["narration"] = r.narration or item.get("Narration")
         item["created_by"] = r.created_by or item.get("Created By")
         item["approved_by"] = r.approved_by or item.get("Approved By")
-        item["created_date_raw"] = r.created_date_raw or item.get("Created Date")
-        item["approved_date_raw"] = r.approved_date_raw or item.get("Approved Date")
-        item["created_date"] = r.created_date_raw or item.get("Created Date")
-        item["approved_date"] = r.approved_date_raw or item.get("Approved Date")
+        item["created_date_raw"] = format_date_dd_mmm_yyyy(r.created_date_raw or item.get("Created Date"))
+        item["approved_date_raw"] = format_date_dd_mmm_yyyy(r.approved_date_raw or item.get("Approved Date"))
+        item["created_date"] = format_date_dd_mmm_yyyy(r.created_date_raw or item.get("Created Date"))
+        item["approved_date"] = format_date_dd_mmm_yyyy(r.approved_date_raw or item.get("Approved Date"))
         items.append(item)
 
     return {
@@ -407,7 +413,7 @@ def get_verifications(
             "verified_by_username": r.verified_by_username or "",
             "role": r.user_role or "User",
             "timestamp": r.timestamp_str or "",
-            "date": r.date_str or "",
+            "date": format_date_dd_mmm_yyyy(r.date_str) or "",
             "voucher_number": r.voucher_number,
             "dataset_type": r.dataset_type,
             "record_id": r.record_id
@@ -460,7 +466,7 @@ def toggle_verification(
 
     now = datetime.now()
     time_str = now.strftime("%I:%M %p")
-    date_str = now.strftime("%d/%m/%Y")
+    date_str = now.strftime("%d/%b/%Y")
 
     if existing:
         # If client explicitly requested 'verify', never accidentally unverify!
@@ -477,7 +483,7 @@ def toggle_verification(
                     "verified_by_username": existing.verified_by_username or "",
                     "role": existing.user_role or "User",
                     "timestamp": existing.timestamp_str or "",
-                    "date": existing.date_str or "",
+                    "date": format_date_dd_mmm_yyyy(existing.date_str) or "",
                 },
                 "message": f"Already verified by {existing_display}"
             }
@@ -498,7 +504,13 @@ def toggle_verification(
         # Toggle OFF (Unverify)
         del_vno = existing.voucher_number
         del_id = existing.record_id
-        db.delete(existing)
+        if v_no:
+            db.query(VoucherVerification).filter(
+                (VoucherVerification.identifier_key == key) |
+                (VoucherVerification.voucher_number == v_no)
+            ).delete(synchronize_session=False)
+        else:
+            db.delete(existing)
         db.commit()
         
         log_activity(
@@ -568,7 +580,7 @@ def toggle_verification(
                         "verified_by_username": winner.verified_by_username or "",
                         "role": winner.user_role or "User",
                         "timestamp": winner.timestamp_str or "",
-                        "date": winner.date_str or "",
+                        "date": format_date_dd_mmm_yyyy(winner.date_str) or "",
                     },
                     "message": f"Already verified by {w_display}"
                 }

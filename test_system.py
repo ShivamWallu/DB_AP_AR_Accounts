@@ -94,7 +94,7 @@ def test_full_pipeline():
         res = client.get("/api/data/ap?page=1&page_size=5", headers=emp_headers)
         assert res.status_code == 200
         ap_data = res.json()
-        print(f"   [PASS] AP Total Records: {ap_data['total']}, Current Page Count: {len(ap_data['items'])}")
+        print(f"   [PASS] AP Total Records: {ap_data['total']}, Current Page Count: {len(ap_data['items'])}") 
         first_ap = ap_data['items'][0]
         print(f"   Sample AP Row: Site='{first_ap['accounting_site_code']}', Voucher='{first_ap['voucher_number']}', SubType='{first_ap['voucher_sub_type']}', Total Amt=Rs {first_ap['total_voucher_amount']}, Created By='{first_ap['created_by']}'")
 

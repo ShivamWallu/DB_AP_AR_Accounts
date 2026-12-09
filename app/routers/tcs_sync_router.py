@@ -31,6 +31,12 @@ class TCSSyncRequest(BaseModel):
     force_resync: bool = False
 
 
+class TCSEnsureDateRequest(BaseModel):
+    target_date: str
+    acc_site_id: Optional[str] = TCS_ION_DEFAULT_ACC_SITE_ID
+    tran_site_id: Optional[str] = TCS_ION_DEFAULT_TRAN_SITE_ID
+
+
 def _parse_iso_date(val: str, field_name: str) -> date:
     try:
         return datetime.strptime(val.strip(), "%Y-%m-%d").date()
@@ -118,6 +124,42 @@ def trigger_tcs_sync(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"TCS iON API sync failed: {str(e)}")
+
+
+@router.post("/ensure-date")
+def ensure_date_synced(
+    payload: TCSEnsureDateRequest,
+    req: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    SQLite Cache-First + TCS iON API Fallback for any selected date:
+    1. Checks SQLite api_sync_logs for Day Book, AP, and AR on target_date.
+    2. If all 3 are already cached, returns immediately with 0 external API calls.
+    3. If any dataset is missing/incomplete, fetches only missing datasets from TCS iON
+       using YYYY-MM-DD (fromDateBinding/toDateBinding for Day Book, fromDate/toDate for AP/AR)
+       and stores them in SQLite before returning.
+    """
+    d_target = _parse_iso_date(payload.target_date, "target_date")
+    ip = req.client.host if req and req.client else None
+    try:
+        return sync_from_tcs_api(
+            db=db,
+            from_date=d_target,
+            to_date=d_target,
+            current_user=current_user,
+            acc_site_id=payload.acc_site_id or TCS_ION_DEFAULT_ACC_SITE_ID,
+            tran_site_id=payload.tran_site_id or TCS_ION_DEFAULT_TRAN_SITE_ID,
+            force_resync=False,
+            ip_address=ip,
+        )
+    except RuntimeError as e:
+        return {"status": "InProgress", "message": str(e), "api_calls_made": 0}
+    except ValueError as e:
+        return {"status": "Unavailable", "message": str(e), "api_calls_made": 0}
+    except Exception as e:
+        return {"status": "Unavailable", "message": f"TCS API sync failed: {str(e)}", "api_calls_made": 0}
 
 
 @router.post("/ensure-today")

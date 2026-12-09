@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models import User, VoucherVerification
 from app.auth import oauth2_scheme, SECRET_KEY, ALGORITHM
 import jwt
+from app.excel_parser import format_date_dd_mmm_yyyy
 from app.services.query_service import query_daybook, query_ap, query_ar, query_master_360
 from app.services.audit_service import log_activity
 
@@ -193,8 +194,8 @@ def build_export_response(
                 clean_val(r.get("voucher_sub_type")),
                 clean_val(r.get("party_gst_tin")),
                 clean_val(r.get("invoice_number")),
-                clean_val(r.get("invoice_date")),
-                clean_val(r.get("due_date")),
+                clean_val(format_date_dd_mmm_yyyy(r.get("invoice_date")) or r.get("invoice_date")),
+                clean_val(format_date_dd_mmm_yyyy(r.get("due_date")) or r.get("due_date")),
                 clean_val(r.get("item_service_description")),
                 clean_val(r.get("item_service_expense_account_desc")),
                 clean_val(r.get("booked_item_quantity")),
@@ -283,7 +284,7 @@ def build_export_response(
                 clean_val(r.get("transaction_site")),
                 display_v_no,
                 party_name,
-                clean_val(r.get("voucher_date")),
+                clean_val(format_date_dd_mmm_yyyy(r.get("voucher_date")) or r.get("voucher_date")),
                 clean_val(r.get("voucher_type")),
                 clean_val(r.get("unified_item_description")),
                 clean_val(r.get("expense_account") or r.get("account_description")),

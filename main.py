@@ -11,5 +11,6 @@ if __name__ == "__main__":
         port=8000,
         reload=True,
         reload_dirs=["app", "static"],
-        reload_excludes=["uploads/*", "*.db*", "*.xlsx", "*.xls", "*.log", "data_files/*"]
+        reload_excludes=["uploads/*", "*.db*", "*.xlsx", "*.xls", "*.log", "data_files/*"],
+        timeout_graceful_shutdown=1,
     )

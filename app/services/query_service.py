@@ -3,7 +3,7 @@ from typing import Optional, List, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, desc, asc, func
 from app.models import DayBookRecord, APRecord, ARRecord, ImportBatch, VoucherVerification
-from app.excel_parser import parse_date_only
+from app.excel_parser import parse_date_only, format_date_dd_mmm_yyyy
 
 
 def _extract_raw_voucher_date(raw_json_str: Optional[str]) -> Optional[str]:
@@ -15,7 +15,7 @@ def _extract_raw_voucher_date(raw_json_str: Optional[str]) -> Optional[str]:
         val = data.get("Voucher Date") or data.get("Voucher_Date")
         if val and str(val).strip() and str(val).strip().lower() not in ("none", "null", "-", "—"):
             parsed = parse_date_only(val)
-            return parsed.strftime("%d/%m/%Y") if parsed else str(val).strip()
+            return parsed.strftime("%d/%b/%Y") if parsed else str(val).strip()
     except Exception:
         pass
     return None
@@ -48,19 +48,15 @@ def _matches_date_range(val: Optional[str], d_from, d_to) -> bool:
         return False
     return True
 
-def get_filter_options(db: Session) -> Dict[str, Any]:
-    """Retrieve dynamic unique filter values across all tables"""
-    # Unique Sites across all 3 tables
-    db_sites = [r[0] for r in db.query(DayBookRecord.transaction_site).distinct().filter(DayBookRecord.transaction_site.isnot(None)).all()]
-    ap_sites = [r[0] for r in db.query(APRecord.accounting_site_code).distinct().filter(APRecord.accounting_site_code.isnot(None)).all()]
-    ar_sites = [r[0] for r in db.query(ARRecord.accounting_site_code).distinct().filter(ARRecord.accounting_site_code.isnot(None)).all()]
-    all_sites = sorted(list(set(db_sites + ap_sites + ar_sites)))
+def get_filter_options(
+    db: Session,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Retrieve dynamic unique filter values across all tables, optionally scoped to a date range."""
+    d_from = parse_date_only(date_from) if (date_from and str(date_from).strip()) else None
+    d_to = parse_date_only(date_to) if (date_to and str(date_to).strip()) else None
 
-    # Unique Voucher Types across all 3 tables with clean normalization
-    db_vtypes = [r[0] for r in db.query(DayBookRecord.voucher_type).distinct().filter(DayBookRecord.voucher_type.isnot(None)).all()]
-    ap_vtypes = [r[0] for r in db.query(APRecord.voucher_type).distinct().filter(APRecord.voucher_type.isnot(None)).all()]
-    ar_vtypes = [r[0] for r in db.query(ARRecord.voucher_type).distinct().filter(ARRecord.voucher_type.isnot(None)).all()]
-    
     def _normalize_vtype(val: Any) -> Optional[str]:
         if not val:
             return None
@@ -71,20 +67,97 @@ def get_filter_options(db: Session) -> Dict[str, Any]:
             return "Sales Return"
         return s
 
-    raw_vtypes = [_normalize_vtype(r) for r in (db_vtypes + ap_vtypes + ar_vtypes)]
-    all_vtypes = sorted(list(set(v for v in raw_vtypes if v)))
+    if d_from or d_to:
+        # Date-scoped unique options from matching DayBook, AP, and AR rows
+        db_rows = db.query(
+            DayBookRecord.transaction_site,
+            DayBookRecord.voucher_type,
+            DayBookRecord.approved_by,
+            DayBookRecord.voucher_date,
+        ).all()
+        ap_rows = db.query(
+            APRecord.accounting_site_code,
+            APRecord.voucher_type,
+            APRecord.voucher_sub_type,
+            APRecord.invoice_date,
+            APRecord.raw_data_json,
+        ).all()
+        ar_rows = db.query(
+            ARRecord.accounting_site_code,
+            ARRecord.voucher_type,
+            ARRecord.voucher_sub_type,
+            ARRecord.raw_data_json,
+        ).all()
 
-    # Unique Voucher Sub-Types across AP and AR
-    ap_subtypes = [r[0] for r in db.query(APRecord.voucher_sub_type).distinct().filter(APRecord.voucher_sub_type.isnot(None)).all()]
-    ar_subtypes = [r[0] for r in db.query(ARRecord.voucher_sub_type).distinct().filter(ARRecord.voucher_sub_type.isnot(None)).all()]
-    all_subtypes = sorted(list(set(ap_subtypes + ar_subtypes)))
+        sites_set = set()
+        vtypes_set = set()
+        subtypes_set = set()
+        approvers_set = set()
 
-    # Unique Approvers across Day Book records
-    db_approvers = [
-        r[0] for r in db.query(DayBookRecord.approved_by).distinct().filter(DayBookRecord.approved_by.isnot(None)).all()
-        if r[0] and r[0].strip() and r[0].strip() not in ("None", "-", "—", "null", "undefined")
-    ]
-    all_approvers = sorted(list(set(db_approvers)))
+        for site_val, vt_val, appr_val, v_dt in db_rows:
+            if not _matches_date_range(v_dt, d_from, d_to):
+                continue
+            if site_val and str(site_val).strip():
+                sites_set.add(str(site_val).strip())
+            nvt = _normalize_vtype(vt_val)
+            if nvt:
+                vtypes_set.add(nvt)
+            if appr_val and str(appr_val).strip() and str(appr_val).strip() not in ("None", "-", "—", "null", "undefined"):
+                approvers_set.add(str(appr_val).strip())
+
+        for site_val, vt_val, vst_val, inv_dt, raw_j in ap_rows:
+            eff_dt = _extract_raw_voucher_date(raw_j) or inv_dt
+            if not _matches_date_range(eff_dt, d_from, d_to):
+                continue
+            if site_val and str(site_val).strip():
+                sites_set.add(str(site_val).strip())
+            nvt = _normalize_vtype(vt_val)
+            if nvt:
+                vtypes_set.add(nvt)
+            if vst_val and str(vst_val).strip():
+                subtypes_set.add(str(vst_val).strip())
+
+        for site_val, vt_val, vst_val, raw_j in ar_rows:
+            eff_dt = _extract_raw_voucher_date(raw_j)
+            if not _matches_date_range(eff_dt, d_from, d_to):
+                continue
+            if site_val and str(site_val).strip():
+                sites_set.add(str(site_val).strip())
+            nvt = _normalize_vtype(vt_val)
+            if nvt:
+                vtypes_set.add(nvt)
+            if vst_val and str(vst_val).strip():
+                subtypes_set.add(str(vst_val).strip())
+
+        all_sites = sorted(sites_set)
+        all_vtypes = sorted(vtypes_set)
+        all_subtypes = sorted(subtypes_set)
+        all_approvers = sorted(approvers_set)
+    else:
+        # Global unique Sites across all 3 tables (trimmed & deduplicated)
+        db_sites = [r[0].strip() for r in db.query(DayBookRecord.transaction_site).distinct().filter(DayBookRecord.transaction_site.isnot(None)).all() if r[0] and str(r[0]).strip()]
+        ap_sites = [r[0].strip() for r in db.query(APRecord.accounting_site_code).distinct().filter(APRecord.accounting_site_code.isnot(None)).all() if r[0] and str(r[0]).strip()]
+        ar_sites = [r[0].strip() for r in db.query(ARRecord.accounting_site_code).distinct().filter(ARRecord.accounting_site_code.isnot(None)).all() if r[0] and str(r[0]).strip()]
+        all_sites = sorted(list(set(db_sites + ap_sites + ar_sites)))
+
+        # Unique Voucher Types across all 3 tables with clean normalization
+        db_vtypes = [r[0] for r in db.query(DayBookRecord.voucher_type).distinct().filter(DayBookRecord.voucher_type.isnot(None)).all()]
+        ap_vtypes = [r[0] for r in db.query(APRecord.voucher_type).distinct().filter(APRecord.voucher_type.isnot(None)).all()]
+        ar_vtypes = [r[0] for r in db.query(ARRecord.voucher_type).distinct().filter(ARRecord.voucher_type.isnot(None)).all()]
+        raw_vtypes = [_normalize_vtype(r) for r in (db_vtypes + ap_vtypes + ar_vtypes)]
+        all_vtypes = sorted(list(set(v for v in raw_vtypes if v)))
+
+        # Unique Voucher Sub-Types across AP and AR
+        ap_subtypes = [r[0].strip() for r in db.query(APRecord.voucher_sub_type).distinct().filter(APRecord.voucher_sub_type.isnot(None)).all() if r[0] and str(r[0]).strip()]
+        ar_subtypes = [r[0].strip() for r in db.query(ARRecord.voucher_sub_type).distinct().filter(ARRecord.voucher_sub_type.isnot(None)).all() if r[0] and str(r[0]).strip()]
+        all_subtypes = sorted(list(set(ap_subtypes + ar_subtypes)))
+
+        # Unique Approvers across Day Book records (trimmed & deduplicated)
+        db_approvers = [
+            r[0].strip() for r in db.query(DayBookRecord.approved_by).distinct().filter(DayBookRecord.approved_by.isnot(None)).all()
+            if r[0] and r[0].strip() and r[0].strip() not in ("None", "-", "—", "null", "undefined")
+        ]
+        all_approvers = sorted(list(set(db_approvers)))
 
     # Batch list - all active batches within 14-day retention lifecycle
     batches = db.query(ImportBatch).filter(
@@ -131,14 +204,15 @@ def get_filter_options(db: Session) -> Dict[str, Any]:
 def expand_voucher_type_synonyms(vt: str) -> List[str]:
     """Map voucher type synonyms between Day Book, AP, and AR registers"""
     clean = vt.strip()
+    clean_l = clean.lower()
     synonyms = {clean}
-    if clean in ("Sales Invoice", "Sales ( Commercial )"):
+    if clean_l in ("sales invoice", "sales ( commercial )"):
         synonyms.update(["Sales Invoice", "Sales ( Commercial )"])
-    elif clean in ("Receipt Voucher", "Receipt against Sales Invoice"):
+    elif clean_l in ("receipt voucher", "receipt against sales invoice"):
         synonyms.update(["Receipt Voucher", "Receipt against Sales Invoice"])
-    elif clean in ("Sales Return", "SalesReturn"):
+    elif clean_l in ("sales return", "salesreturn"):
         synonyms.update(["Sales Return", "SalesReturn"])
-    elif clean in ("Expense Voucher", "Service Expense Voucher"):
+    elif clean_l in ("expense voucher", "service expense voucher"):
         synonyms.update(["Expense Voucher", "Service Expense Voucher"])
     return list(synonyms)
 
@@ -199,10 +273,11 @@ def build_approvers_conditions(model_class, approved_by_raw: Optional[Any]):
             )
         )
     if specific_names:
-        if len(specific_names) == 1:
-            conditions.append(model_class.approved_by == specific_names[0])
-        else:
-            conditions.append(model_class.approved_by.in_(specific_names))
+        norm_names = [n.strip().lower() for n in specific_names if n and n.strip()]
+        if len(norm_names) == 1:
+            conditions.append(func.lower(func.trim(model_class.approved_by)) == norm_names[0])
+        elif norm_names:
+            conditions.append(func.lower(func.trim(model_class.approved_by)).in_(norm_names))
 
     if conditions:
         return or_(*conditions) if len(conditions) > 1 else conditions[0]
@@ -231,19 +306,19 @@ def query_daybook(
     """Query Day Book records with server-side filters, search, validation category, and pagination"""
     q = db.query(DayBookRecord)
 
-    sites_list = parse_site_filter(site)
-    if sites_list:
-        if len(sites_list) == 1:
-            q = q.filter(DayBookRecord.transaction_site == sites_list[0])
+    sites_lower = [s.strip().lower() for s in parse_site_filter(site)]
+    if sites_lower:
+        if len(sites_lower) == 1:
+            q = q.filter(func.lower(func.trim(DayBookRecord.transaction_site)) == sites_lower[0])
         else:
-            q = q.filter(DayBookRecord.transaction_site.in_(sites_list))
+            q = q.filter(func.lower(func.trim(DayBookRecord.transaction_site)).in_(sites_lower))
 
-    syns = expand_voucher_types_multi(voucher_type)
-    if syns:
-        if len(syns) == 1:
-            q = q.filter(DayBookRecord.voucher_type == syns[0])
+    syns_lower = [v.strip().lower() for v in expand_voucher_types_multi(voucher_type)]
+    if syns_lower:
+        if len(syns_lower) == 1:
+            q = q.filter(func.lower(func.trim(DayBookRecord.voucher_type)) == syns_lower[0])
         else:
-            q = q.filter(DayBookRecord.voucher_type.in_(syns))
+            q = q.filter(func.lower(func.trim(DayBookRecord.voucher_type)).in_(syns_lower))
 
     appr_cond = build_approvers_conditions(DayBookRecord, approved_by)
     if appr_cond is not None:
@@ -348,19 +423,19 @@ def get_daybook_dashboard_stats(
     if batch_id:
         q = q.filter(DayBookRecord.batch_id == batch_id)
 
-    sites_list = parse_site_filter(site)
-    if sites_list:
-        if len(sites_list) == 1:
-            q = q.filter(DayBookRecord.transaction_site == sites_list[0])
+    sites_lower = [s.strip().lower() for s in parse_site_filter(site)]
+    if sites_lower:
+        if len(sites_lower) == 1:
+            q = q.filter(func.lower(func.trim(DayBookRecord.transaction_site)) == sites_lower[0])
         else:
-            q = q.filter(DayBookRecord.transaction_site.in_(sites_list))
+            q = q.filter(func.lower(func.trim(DayBookRecord.transaction_site)).in_(sites_lower))
 
-    syns = expand_voucher_types_multi(voucher_type)
-    if syns:
-        if len(syns) == 1:
-            q = q.filter(DayBookRecord.voucher_type == syns[0])
+    syns_lower = [v.strip().lower() for v in expand_voucher_types_multi(voucher_type)]
+    if syns_lower:
+        if len(syns_lower) == 1:
+            q = q.filter(func.lower(func.trim(DayBookRecord.voucher_type)) == syns_lower[0])
         else:
-            q = q.filter(DayBookRecord.voucher_type.in_(syns))
+            q = q.filter(func.lower(func.trim(DayBookRecord.voucher_type)).in_(syns_lower))
 
     appr_cond = build_approvers_conditions(DayBookRecord, approved_by)
     if appr_cond is not None:
@@ -453,24 +528,33 @@ def query_ap(
     """Query AP records with linked Day Book audit fields (Narration, Created By, Approved By)"""
     q = db.query(APRecord)
 
-    sites_list = parse_site_filter(site)
-    if sites_list:
-        if len(sites_list) == 1:
-            q = q.filter(APRecord.accounting_site_code == sites_list[0])
+    sites_lower = [s.strip().lower() for s in parse_site_filter(site)]
+    if sites_lower:
+        if len(sites_lower) == 1:
+            q = q.filter(func.lower(func.trim(APRecord.accounting_site_code)) == sites_lower[0])
         else:
-            q = q.filter(APRecord.accounting_site_code.in_(sites_list))
+            q = q.filter(func.lower(func.trim(APRecord.accounting_site_code)).in_(sites_lower))
 
-    syns = expand_voucher_types_multi(voucher_type)
-    if syns:
-        q = q.filter(or_(APRecord.voucher_type.in_(syns), APRecord.voucher_sub_type.in_(syns)))
+    syns_lower = [v.strip().lower() for v in expand_voucher_types_multi(voucher_type)]
+    if syns_lower:
+        q = q.filter(or_(func.lower(func.trim(APRecord.voucher_type)).in_(syns_lower), func.lower(func.trim(APRecord.voucher_sub_type)).in_(syns_lower)))
 
     if voucher_subtype and voucher_subtype.strip():
-        q = q.filter(APRecord.voucher_sub_type == voucher_subtype.strip())
+        q = q.filter(func.lower(func.trim(APRecord.voucher_sub_type)) == voucher_subtype.strip().lower())
 
     appr_cond = build_approvers_conditions(DayBookRecord, approved_by)
     if appr_cond is not None:
         db_appr_q = db.query(DayBookRecord.voucher_number).filter(DayBookRecord.voucher_number.isnot(None), appr_cond)
-        q = q.filter(APRecord.voucher_number.in_(db_appr_q.scalar_subquery()))
+        appr_tokens = [t.strip().lower() for t in parse_multi_filter(approved_by, ("all", "all approvers", "all_approvers", ""))]
+        if "pending" in appr_tokens or "unapproved" in appr_tokens:
+            all_db_vnos_q = db.query(DayBookRecord.voucher_number).filter(DayBookRecord.voucher_number.isnot(None)).scalar_subquery()
+            q = q.filter(or_(
+                APRecord.voucher_number.in_(db_appr_q.scalar_subquery()),
+                APRecord.voucher_number.is_(None),
+                APRecord.voucher_number.notin_(all_db_vnos_q)
+            ))
+        else:
+            q = q.filter(APRecord.voucher_number.in_(db_appr_q.scalar_subquery()))
 
     if batch_id:
         q = q.filter(APRecord.batch_id == batch_id)
@@ -570,8 +654,8 @@ def query_ap(
             "voucher_sub_type": r.voucher_sub_type,
             "party_gst_tin": r.party_gst_tin,
             "invoice_number": r.invoice_number,
-            "invoice_date": r.invoice_date,
-            "due_date": r.due_date,
+            "invoice_date": format_date_dd_mmm_yyyy(r.invoice_date),
+            "due_date": format_date_dd_mmm_yyyy(r.due_date),
             "item_service_description": r.item_service_description,
             "item_service_expense_account_desc": r.item_service_expense_account_desc,
             "expense_account": r.item_service_expense_account_desc,
@@ -609,24 +693,33 @@ def query_ar(
     """Query AR records with linked Day Book audit fields (Narration, Created By, Approved By)"""
     q = db.query(ARRecord)
 
-    sites_list = parse_site_filter(site)
-    if sites_list:
-        if len(sites_list) == 1:
-            q = q.filter(ARRecord.accounting_site_code == sites_list[0])
+    sites_lower = [s.strip().lower() for s in parse_site_filter(site)]
+    if sites_lower:
+        if len(sites_lower) == 1:
+            q = q.filter(func.lower(func.trim(ARRecord.accounting_site_code)) == sites_lower[0])
         else:
-            q = q.filter(ARRecord.accounting_site_code.in_(sites_list))
+            q = q.filter(func.lower(func.trim(ARRecord.accounting_site_code)).in_(sites_lower))
 
-    syns = expand_voucher_types_multi(voucher_type)
-    if syns:
-        q = q.filter(or_(ARRecord.voucher_type.in_(syns), ARRecord.voucher_sub_type.in_(syns)))
+    syns_lower = [v.strip().lower() for v in expand_voucher_types_multi(voucher_type)]
+    if syns_lower:
+        q = q.filter(or_(func.lower(func.trim(ARRecord.voucher_type)).in_(syns_lower), func.lower(func.trim(ARRecord.voucher_sub_type)).in_(syns_lower)))
 
     if voucher_subtype and voucher_subtype.strip():
-        q = q.filter(ARRecord.voucher_sub_type == voucher_subtype.strip())
+        q = q.filter(func.lower(func.trim(ARRecord.voucher_sub_type)) == voucher_subtype.strip().lower())
 
     appr_cond = build_approvers_conditions(DayBookRecord, approved_by)
     if appr_cond is not None:
         db_appr_q = db.query(DayBookRecord.voucher_number).filter(DayBookRecord.voucher_number.isnot(None), appr_cond)
-        q = q.filter(ARRecord.voucher_number.in_(db_appr_q.scalar_subquery()))
+        appr_tokens = [t.strip().lower() for t in parse_multi_filter(approved_by, ("all", "all approvers", "all_approvers", ""))]
+        if "pending" in appr_tokens or "unapproved" in appr_tokens:
+            all_db_vnos_q = db.query(DayBookRecord.voucher_number).filter(DayBookRecord.voucher_number.isnot(None)).scalar_subquery()
+            q = q.filter(or_(
+                ARRecord.voucher_number.in_(db_appr_q.scalar_subquery()),
+                ARRecord.voucher_number.is_(None),
+                ARRecord.voucher_number.notin_(all_db_vnos_q)
+            ))
+        else:
+            q = q.filter(ARRecord.voucher_number.in_(db_appr_q.scalar_subquery()))
 
     if batch_id:
         q = q.filter(ARRecord.batch_id == batch_id)
@@ -777,23 +870,27 @@ def query_master_360(
     approval status, verification, and site info) so that all multi-line items from AP and AR are 100% visible.
     """
     syns = expand_voucher_types_multi(voucher_type)
+    syns_lower = [v.strip().lower() for v in syns]
     sites_list = parse_site_filter(site)
+    sites_lower = [s.strip().lower() for s in sites_list]
+    appr_tokens = [t.strip().lower() for t in parse_multi_filter(approved_by, ("all", "all approvers", "all_approvers", ""))]
+    allow_standalone_for_approver = (not appr_tokens) or ("pending" in appr_tokens) or ("unapproved" in appr_tokens)
 
     # 1. Base Query on DayBookRecord
     q_db = db.query(DayBookRecord)
-    if sites_list:
-        if len(sites_list) == 1:
-            q_db = q_db.filter(DayBookRecord.transaction_site == sites_list[0])
+    if sites_lower:
+        if len(sites_lower) == 1:
+            q_db = q_db.filter(func.lower(func.trim(DayBookRecord.transaction_site)) == sites_lower[0])
         else:
-            q_db = q_db.filter(DayBookRecord.transaction_site.in_(sites_list))
+            q_db = q_db.filter(func.lower(func.trim(DayBookRecord.transaction_site)).in_(sites_lower))
 
     if batch_id:
         q_db = q_db.filter(DayBookRecord.batch_id == batch_id)
-    if syns:
+    if syns_lower:
         vt_subq_ap = db.query(APRecord.voucher_number).filter(
             or_(
-                APRecord.voucher_type.in_(syns),
-                APRecord.voucher_sub_type.in_(syns)
+                func.lower(func.trim(APRecord.voucher_type)).in_(syns_lower),
+                func.lower(func.trim(APRecord.voucher_sub_type)).in_(syns_lower)
             )
         )
         if batch_id:
@@ -802,8 +899,8 @@ def query_master_360(
 
         vt_subq_ar = db.query(ARRecord.voucher_number).filter(
             or_(
-                ARRecord.voucher_type.in_(syns),
-                ARRecord.voucher_sub_type.in_(syns)
+                func.lower(func.trim(ARRecord.voucher_type)).in_(syns_lower),
+                func.lower(func.trim(ARRecord.voucher_sub_type)).in_(syns_lower)
             )
         )
         if batch_id:
@@ -812,7 +909,7 @@ def query_master_360(
 
         q_db = q_db.filter(
             or_(
-                DayBookRecord.voucher_type.in_(syns),
+                func.lower(func.trim(DayBookRecord.voucher_type)).in_(syns_lower),
                 DayBookRecord.voucher_number.in_(vt_subq_ap),
                 DayBookRecord.voucher_number.in_(vt_subq_ar)
             )
@@ -889,7 +986,7 @@ def query_master_360(
                     "batch_id": dbr.batch_id,
                     "transaction_site": dbr.transaction_site or ar.accounting_site_code,
                     "voucher_number": dbr.voucher_number,
-                    "voucher_date": dbr.voucher_date,
+                    "voucher_date": format_date_dd_mmm_yyyy(dbr.voucher_date),
                     "voucher_type": ar.voucher_type or dbr.voucher_type,
                     "voucher_status": dbr.voucher_status or "Verified",
                     "party_code": dbr.party_code,
@@ -935,7 +1032,7 @@ def query_master_360(
                     "batch_id": dbr.batch_id,
                     "transaction_site": dbr.transaction_site or ap.accounting_site_code,
                     "voucher_number": dbr.voucher_number,
-                    "voucher_date": dbr.voucher_date,
+                    "voucher_date": format_date_dd_mmm_yyyy(dbr.voucher_date),
                     "voucher_type": ap.voucher_type or dbr.voucher_type,
                     "voucher_status": dbr.voucher_status or "Verified",
                     "party_code": dbr.party_code or getattr(ap, 'party_code', None) or ap.party_gst_tin or "",
@@ -980,7 +1077,7 @@ def query_master_360(
                     "batch_id": dbr.batch_id,
                     "transaction_site": dbr.transaction_site or ap.accounting_site_code,
                     "voucher_number": dbr.voucher_number,
-                    "voucher_date": dbr.voucher_date,
+                    "voucher_date": format_date_dd_mmm_yyyy(dbr.voucher_date),
                     "voucher_type": ap.voucher_type or dbr.voucher_type,
                     "voucher_status": dbr.voucher_status or "Verified",
                     "party_code": dbr.party_code or getattr(ap, 'party_code', None) or ap.party_gst_tin or "",
@@ -1025,7 +1122,7 @@ def query_master_360(
                     "batch_id": dbr.batch_id,
                     "transaction_site": dbr.transaction_site or ar.accounting_site_code,
                     "voucher_number": dbr.voucher_number,
-                    "voucher_date": dbr.voucher_date,
+                    "voucher_date": format_date_dd_mmm_yyyy(dbr.voucher_date),
                     "voucher_type": ar.voucher_type or dbr.voucher_type,
                     "voucher_status": dbr.voucher_status or "Verified",
                     "party_code": dbr.party_code,
@@ -1070,7 +1167,7 @@ def query_master_360(
                 "batch_id": dbr.batch_id,
                 "transaction_site": dbr.transaction_site,
                 "voucher_number": dbr.voucher_number,
-                "voucher_date": dbr.voucher_date,
+                "voucher_date": format_date_dd_mmm_yyyy(dbr.voucher_date),
                 "voucher_type": dbr.voucher_type,
                 "voucher_status": dbr.voucher_status or "Verified",
                 "party_code": dbr.party_code,
@@ -1107,13 +1204,24 @@ def query_master_360(
                 "upload_timestamp": dbr.upload_timestamp
             })
 
+    # Pre-fetch all DayBook voucher numbers if standalone AP/AR filtering needs to exclude matched DayBook vouchers
+    all_db_vnos_for_standalone = set()
+    if allow_standalone_for_approver and appr_tokens:
+        q_vnos = db.query(DayBookRecord.voucher_number).filter(DayBookRecord.voucher_number.isnot(None))
+        if batch_id:
+            q_vnos = q_vnos.filter(DayBookRecord.batch_id == batch_id)
+        all_db_vnos_for_standalone = {r[0] for r in q_vnos.all()}
+
     # 2. Append Standalone AP Records (vouchers in AP but not in Day Book)
-    if register_type != "daybook_only" and register_type != "ar" and not (approved_by and approved_by.strip()):
+    if register_type != "daybook_only" and register_type != "ar" and allow_standalone_for_approver:
         for ap in ap_rows:
-            if ap.id not in matched_ap_ids:
-                if sites_list and ap.accounting_site_code not in sites_list:
+            if ap.id not in matched_ap_ids and (not all_db_vnos_for_standalone or ap.voucher_number not in all_db_vnos_for_standalone):
+                ap_site_norm = (ap.accounting_site_code or "").strip().lower()
+                if sites_lower and ap_site_norm not in sites_lower:
                     continue
-                if syns and (ap.voucher_type not in syns and ap.voucher_sub_type not in syns):
+                ap_vt_norm = (ap.voucher_type or "").strip().lower()
+                ap_vst_norm = (ap.voucher_sub_type or "").strip().lower()
+                if syns_lower and (ap_vt_norm not in syns_lower and ap_vst_norm not in syns_lower):
                     continue
                 exp_acc = ap.item_service_expense_account_desc or ap.item_service_description
                 master_list.append({
@@ -1121,7 +1229,7 @@ def query_master_360(
                     "batch_id": ap.batch_id,
                     "transaction_site": ap.accounting_site_code,
                     "voucher_number": ap.voucher_number,
-                    "voucher_date": _extract_raw_voucher_date(ap.raw_data_json) or ap.invoice_date or (ap.upload_timestamp.strftime("%d/%m/%Y") if ap.upload_timestamp else ""),
+                    "voucher_date": format_date_dd_mmm_yyyy(_extract_raw_voucher_date(ap.raw_data_json) or ap.invoice_date or (ap.upload_timestamp.strftime("%d/%b/%Y") if ap.upload_timestamp else "")),
                     "voucher_type": ap.voucher_type or "Purchase Voucher",
                     "voucher_status": "Reconciled (AP)",
                     "party_code": getattr(ap, 'party_code', None) or ap.party_gst_tin or "",
@@ -1159,12 +1267,15 @@ def query_master_360(
                 })
 
     # 3. Append Standalone AR Records (vouchers in AR but not in Day Book)
-    if register_type != "daybook_only" and register_type != "ap" and not (approved_by and approved_by.strip()):
+    if register_type != "daybook_only" and register_type != "ap" and allow_standalone_for_approver:
         for ar in ar_rows:
-            if ar.id not in matched_ar_ids:
-                if sites_list and ar.accounting_site_code not in sites_list:
+            if ar.id not in matched_ar_ids and (not all_db_vnos_for_standalone or ar.voucher_number not in all_db_vnos_for_standalone):
+                ar_site_norm = (ar.accounting_site_code or "").strip().lower()
+                if sites_lower and ar_site_norm not in sites_lower:
                     continue
-                if syns and (ar.voucher_type not in syns and ar.voucher_sub_type not in syns):
+                ar_vt_norm = (ar.voucher_type or "").strip().lower()
+                ar_vst_norm = (ar.voucher_sub_type or "").strip().lower()
+                if syns_lower and (ar_vt_norm not in syns_lower and ar_vst_norm not in syns_lower):
                     continue
                 ar_tax = (ar.total_cgst or 0.0) + (ar.total_sgst or 0.0) + (ar.total_igst or 0.0)
                 exp_acc = ar.voucher_sub_type or ar.item_service_description
@@ -1173,7 +1284,7 @@ def query_master_360(
                     "batch_id": ar.batch_id,
                     "transaction_site": ar.accounting_site_code,
                     "voucher_number": ar.voucher_number,
-                    "voucher_date": _extract_raw_voucher_date(ar.raw_data_json) or (ar.upload_timestamp.strftime("%d/%m/%Y") if ar.upload_timestamp else ""),
+                    "voucher_date": format_date_dd_mmm_yyyy(_extract_raw_voucher_date(ar.raw_data_json) or (ar.upload_timestamp.strftime("%d/%b/%Y") if ar.upload_timestamp else "")),
                     "voucher_type": ar.voucher_type or "Sales Invoice",
                     "voucher_status": "Reconciled (AR)",
                     "party_code": "",
