@@ -6,6 +6,7 @@ import ssl
 import json
 import urllib.request
 import logging
+from functools import lru_cache
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.image import MIMEImage
@@ -23,15 +24,22 @@ from app.config import (
 
 logger = logging.getLogger("email_service")
 
-def get_logo_base64() -> str:
+@lru_cache(maxsize=1)
+def get_logo_bytes() -> bytes:
+    """Read and cache the KOGM logo bytes in memory for faster email dispatch."""
     try:
         logo_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "static", "images", "KOGM_LOgo.jpg"))
         if os.path.exists(logo_path):
             with open(logo_path, "rb") as f:
-                return base64.b64encode(f.read()).decode("utf-8")
+                return f.read()
     except Exception as e:
         logger.warning(f"Could not load logo image for email: {e}")
-    return ""
+    return b""
+
+@lru_cache(maxsize=1)
+def get_logo_base64() -> str:
+    img_data = get_logo_bytes()
+    return base64.b64encode(img_data).decode("utf-8") if img_data else ""
 
 def build_otp_html_email(user_name: str, otp_code: str, to_email: str) -> str:
     current_year = datetime.utcnow().year
@@ -191,7 +199,7 @@ def build_otp_html_email(user_name: str, otp_code: str, to_email: str) -> str:
         <div class="body">
           <div class="greeting">Hello {user_name},</div>
           <div class="message">
-            You are registering for an account on <strong>Finance Day Book</strong> (KOGM Financial ERP Suite). To verify your email address and activate your <strong>Admin Access</strong>, please use the 6-digit verification code below:
+            You are registering for an account on <strong>Finance Day Book</strong> (KOGM Financial ERP Suite). To verify your email address and activate your <strong>Employee Account</strong>, please use the 6-digit verification code below:
           </div>
           
           <div class="otp-card">
@@ -272,20 +280,13 @@ def send_via_smtp(to_email: str, subject: str, html_body: str) -> bool:
         msg_root["From"] = f"Day Book System <{EMAIL_FROM}>"
         msg_root["To"] = to_email
 
-        logo_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "static", "images", "KOGM_LOgo.jpg"))
+        img_data = get_logo_bytes()
         smtp_html = html_body
         has_logo = False
-        img_data = b""
 
-        if os.path.exists(logo_path):
-            try:
-                with open(logo_path, "rb") as f:
-                    img_data = f.read()
-                if "data:image/jpeg;base64," in smtp_html:
-                    smtp_html = re.sub(r'src="data:image\/[^"]+"', 'src="cid:kogm_logo_img"', smtp_html)
-                    has_logo = True
-            except Exception as e:
-                logger.warning(f"Could not read logo image for CID attachment: {e}")
+        if img_data and "data:image/jpeg;base64," in smtp_html:
+            smtp_html = re.sub(r'src="data:image\/[^"]+"', 'src="cid:kogm_logo_img"', smtp_html)
+            has_logo = True
 
         msg_alternative = MIMEMultipart("alternative")
         msg_root.attach(msg_alternative)

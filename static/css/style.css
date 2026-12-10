@@ -275,9 +275,10 @@ body {
 }
 
 .user-role-badge.employee {
-  background: rgba(16, 185, 129, 0.2);
-  color: #34d399;
-  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 1px 4px rgba(5, 150, 105, 0.32);
 }
 
 .btn-logout {
@@ -3085,8 +3086,8 @@ body.sidebar-collapsed .main-content {
 
 /* 6. Prominent KOGM Logo Badge (Large, Crisp & Perfectly Formatted) */
 .auth-circle-emblem {
-  width: 155px;
-  height: 76px;
+  width: 196px;
+  height: 78px;
   border-radius: 12px;
   border: 2px solid rgba(255, 255, 255, 0.95);
   margin: 0 auto 1.5rem auto;
@@ -3095,7 +3096,8 @@ body.sidebar-collapsed .main-content {
   justify-content: center;
   background: #ffffff;
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
-  padding: 6px 14px;
+  padding: 6px 12px;
+  overflow: hidden;
   box-sizing: border-box;
 }
 
@@ -5552,12 +5554,14 @@ body.sidebar-collapsed .main-content {
 .user-self-pill {
   font-size: 0.75rem;
   font-weight: 700;
-  color: #475569;
+  color: #334155;
   background: #f1f5f9;
   border: 1px solid #cbd5e1;
   padding: 0.35rem 0.65rem;
   border-radius: 6px;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   cursor: default;
 }
 

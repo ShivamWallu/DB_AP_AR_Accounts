@@ -1,12 +1,13 @@
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_
 
 from app.database import get_db
 from app.models import User, AuditLog
 from app.schemas import AuditLogResponse
-from app.auth import get_current_user
+from app.auth import get_current_user, require_admin
+from app.services.audit_service import log_activity
 
 router = APIRouter(prefix="/api/audit", tags=["Audit Logs"])
 
@@ -56,5 +57,32 @@ def get_audit_logs(
         "page_size": actual_page_size,
         "total_pages": total_pages,
         "items": items
+    }
+
+
+@router.delete("/logs")
+def reset_audit_logs(
+    req: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin)
+):
+    """Permanently clear all historical audit logs. Strictly restricted to Admin users."""
+    deleted_count = db.query(AuditLog).delete(synchronize_session=False)
+    db.commit()
+
+    log_activity(
+        db=db,
+        username=admin_user.username,
+        role=admin_user.role,
+        action="Audit Logs Reset",
+        status="Success",
+        details=f"Administrator '{admin_user.username}' cleared {deleted_count} historical audit log entries.",
+        ip_address=req.client.host if req.client else None
+    )
+
+    return {
+        "status": "success",
+        "deleted_count": deleted_count,
+        "message": f"Cleared {deleted_count} audit log entries."
     }
 

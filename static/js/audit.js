@@ -17,6 +17,8 @@ const Audit = {
     const listEl = document.getElementById("audit-logs-list");
     if (!listEl) return;
 
+    const isAdmin = (API.getUser().role || "").toLowerCase() === "admin";
+
     listEl.innerHTML = `
       <!-- Audit Filter Bar -->
       <div class="filter-bar" style="margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end;">
@@ -45,7 +47,10 @@ const Audit = {
           </select>
         </div>
         <div class="filter-group" style="align-self: flex-end;">
-          <button type="button" id="audit-btn-clear" class="btn btn-secondary btn-sm" style="padding: 0.42rem 0.85rem; height: 34px;">
+          <button type="button" id="audit-btn-clear" class="btn btn-secondary btn-sm"
+            ${isAdmin ? "" : "disabled"}
+            title="${isAdmin ? "Reset / Clear all Audit Logs (Admin only)" : "Admin access required"}"
+            style="padding: 0.42rem 0.85rem; height: 34px;${isAdmin ? "" : " opacity: 0.45; cursor: not-allowed;"}">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
             Reset
           </button>
@@ -103,15 +108,32 @@ const Audit = {
     }
 
     if (clearBtn) {
-      clearBtn.addEventListener("click", () => {
-        this.search = "";
-        this.status = "";
-        this.role = "";
-        this.page = 1;
-        if (searchInput) searchInput.value = "";
-        if (statusSelect) statusSelect.value = "";
-        if (roleSelect) roleSelect.value = "";
-        this.fetchData();
+      clearBtn.addEventListener("click", async () => {
+        const isAdmin = (API.getUser().role || "").toLowerCase() === "admin";
+        if (!isAdmin) {
+          App.toast("Admin access required to reset Audit Logs.", "warning");
+          return;
+        }
+        const confirmed = confirm("⚠️ Reset Audit Logs?\n\nThis will permanently clear all historical audit log entries. Only Admin can perform this action.");
+        if (!confirmed) return;
+
+        clearBtn.disabled = true;
+        try {
+          const res = await API.resetAuditLogs();
+          this.search = "";
+          this.status = "";
+          this.role = "";
+          this.page = 1;
+          if (searchInput) searchInput.value = "";
+          if (statusSelect) statusSelect.value = "";
+          if (roleSelect) roleSelect.value = "";
+          App.toast(res.message || "Audit logs reset successfully.", "success");
+          await this.fetchData();
+        } catch (err) {
+          App.toast(err.message || "Failed to reset audit logs", "error");
+        } finally {
+          clearBtn.disabled = false;
+        }
       });
     }
   },

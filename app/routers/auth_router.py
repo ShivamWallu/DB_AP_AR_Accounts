@@ -1,10 +1,10 @@
 import re
 from datetime import datetime, timedelta
 import secrets
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
-from app.database import get_db
+from app.database import get_db, SessionLocal
 from app.models import User, OTPVerification, PasswordResetToken
 from app.schemas import (
     Token, LoginRequest, UserResponse,
@@ -17,7 +17,24 @@ from app.auth import (
 )
 from app.services.audit_service import log_activity
 from app.services.email_service import send_otp_email, send_password_reset_email
-from app.config import OTP_EXPIRE_MINUTES
+from app.config import OTP_EXPIRE_MINUTES, SMTP_USER, SMTP_PASSWORD, GMAIL_WEBHOOK_URL
+
+def _dispatch_otp_email_bg(email: str, otp_code: str, full_name: str, actor: str, ip_address: str | None) -> None:
+    """Send registration OTP email asynchronously so the API responds immediately."""
+    email_success = send_otp_email(to_email=email, otp_code=otp_code, user_name=full_name)
+    bg_db = SessionLocal()
+    try:
+        log_activity(
+            db=bg_db,
+            username=actor,
+            role="Guest",
+            action="Registration OTP Request",
+            status="Success" if email_success else "Warning",
+            details=f"OTP generated and sent to {email} (Method status: {email_success})",
+            ip_address=ip_address,
+        )
+    finally:
+        bg_db.close()
 
 def validate_password_strength(password: str) -> None:
     """
@@ -123,7 +140,7 @@ def login(request_data: LoginRequest, req: Request, db: Session = Depends(get_db
     }
 
 @router.post("/send-registration-otp", response_model=OTPResponse)
-def send_registration_otp(data: SendOTPRequest, req: Request, db: Session = Depends(get_db)):
+def send_registration_otp(data: SendOTPRequest, req: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     email = data.email.strip().lower()
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Please provide a valid email address.")
@@ -185,25 +202,16 @@ def send_registration_otp(data: SendOTPRequest, req: Request, db: Session = Depe
     db.add(otp_record)
     db.commit()
 
-    # Send OTP Email
-    full_name = data.full_name.strip() if data.full_name else (data.username or "User")
-    email_success = send_otp_email(to_email=email, otp_code=otp_code, user_name=full_name)
-
-    log_activity(
-        db=db,
-        username=data.username or email,
-        role="Guest",
-        action="Registration OTP Request",
-        status="Success" if email_success else "Warning",
-        details=f"OTP generated and sent to {email} (Method status: {email_success})",
-        ip_address=req.client.host if req.client else None
-    )
-
-    if not email_success:
+    if not ((SMTP_USER and SMTP_PASSWORD) or GMAIL_WEBHOOK_URL):
         raise HTTPException(
             status_code=500,
-            detail="Failed to dispatch verification email. Please verify SMTP/Relay connectivity."
+            detail="Email relay is not configured. Please verify SMTP/Webhook settings."
         )
+
+    # Dispatch OTP Email asynchronously so the user gets an instant response
+    full_name = data.full_name.strip() if data.full_name else (data.username or "User")
+    ip_addr = req.client.host if req.client else None
+    background_tasks.add_task(_dispatch_otp_email_bg, email, otp_code, full_name, data.username or email, ip_addr)
 
     return {
         "status": "success",
@@ -218,9 +226,8 @@ def register_with_otp(data: RegisterRequest, req: Request, db: Session = Depends
     username = data.username.strip()
     full_name = data.full_name.strip()
     otp_code = data.otp.strip()
-    role = data.role.strip() if data.role in ["Admin", "Employee"] else "Admin"
-    if not role or role == "Employee":
-        role = "Admin"
+    # All self-registrations are strictly Employee; only the seeded 'admin' account is Admin.
+    role = "Employee"
 
     if len(username) < 3:
         raise HTTPException(status_code=400, detail="Username must be at least 3 characters long.")
@@ -310,7 +317,7 @@ def get_me(current_user: User = Depends(get_current_user)):
 @router.get("/users", response_model=list[UserResponse])
 def get_all_users(
     db: Session = Depends(get_db),
-    admin_user: User = Depends(require_admin)
+    current_user: User = Depends(get_current_user)
 ):
     return db.query(User).order_by(User.id.asc()).all()
 

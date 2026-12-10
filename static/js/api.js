@@ -239,6 +239,12 @@ const API = {
     return await this.request(`/api/audit/logs?${qs}`);
   },
 
+  async resetAuditLogs() {
+    return await this.request("/api/audit/logs", {
+      method: "DELETE"
+    });
+  },
+
   // Real-time Server Verification Endpoints
   async getVerifications(params = {}) {
     const qs = this.buildQueryString(params);

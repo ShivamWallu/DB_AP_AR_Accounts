@@ -440,7 +440,7 @@ const Auth = {
     const username = document.getElementById("reg-username").value.trim();
     const email = document.getElementById("reg-email").value.trim();
     const password = document.getElementById("reg-password").value;
-    const role = document.getElementById("reg-role").value || "Admin";
+    const role = "Employee";
     const btnSend = document.getElementById("btn-send-otp");
 
     if (!fullName || !username || !email || !password) {
@@ -482,7 +482,7 @@ const Auth = {
         username: username,
         email: email,
         password: password,
-        role: "Admin" // Everyone gets Admin access
+        role: role
       };
 
       App.toast(`✓ 6-Digit OTP sent to ${email}`, "success");
@@ -536,12 +536,12 @@ const Auth = {
 
     try {
       btnVerify.disabled = true;
-      btnVerify.innerText = "Verifying & Activating Admin Account...";
+      btnVerify.innerText = "Verifying & Activating Employee Account...";
 
       const payload = {
         ...this.pendingRegistration,
         otp: otpCode,
-        role: "Admin"
+        role: "Employee"
       };
 
       const res = await API.registerWithOTP(payload);
@@ -562,7 +562,7 @@ const Auth = {
       const hiddenOtp = document.getElementById("reg-otp-code");
       if (hiddenOtp) hiddenOtp.value = "";
 
-      App.toast(`🎉 Admin Account activated! Welcome, ${res.full_name || res.username}!`, "success");
+      App.toast(`🎉 Employee Account activated! Welcome, ${res.full_name || res.username}!`, "success");
 
       this.showAppView(res);
       App.navigate("master");

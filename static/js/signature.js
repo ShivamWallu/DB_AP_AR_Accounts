@@ -58,7 +58,7 @@ class DigitalSignatureStudio {
     this.historyStep = -1;
     this.activeSignature = null;
     this.signerProfile = {
-      name: "Akhtar",
+      name: (window.API && API.getUser ? (API.getUser().fullName || API.getUser().username) : "") || "Administration",
       designation: "Head of Accounts & Statutory Audit",
       organization: "KOGM 360° Financial ERP",
       timestamp: new Date().toISOString(),
@@ -103,15 +103,18 @@ class DigitalSignatureStudio {
         if (this.activeSignature.penColor) {
           this.penColor = this.activeSignature.penColor;
         }
+        if (this.activeSignature.mode === "upload" && this.activeSignature.dataUrl) {
+          this.uploadedDataUrl = this.activeSignature.dataUrl;
+        }
         if (this.activeSignature.mode === "type") {
-          const nameVal = (this.signerProfile && this.signerProfile.name) || "Akhtar";
+          const nameVal = (this.signerProfile && this.signerProfile.name) || "Administration";
           this.activeSignature.dataUrl = this.createTypographicSignatureImage(nameVal, this.selectedFont, this.penColor, this.selectedFlourish);
           localStorage.setItem(this.storageKey, JSON.stringify(this.activeSignature));
         }
       } else {
         // Seed initial default signature profile
         const user = (window.Auth && Auth.getCurrentUser && Auth.getCurrentUser()) || null;
-        const defaultName = user ? (user.full_name || user.username) : "Akhtar";
+        const defaultName = (user && (user.full_name || user.username)) || (window.API && API.getUser ? (API.getUser().fullName || API.getUser().username) : "") || "Administration";
         const defaultRole = (user && user.role === 'Admin') ? "Financial Controller & Administrator" : "Head of Accounts & Statutory Audit";
         const now = new Date().toISOString();
         
@@ -793,11 +796,14 @@ class DigitalSignatureStudio {
     reader.onload = (event) => {
       const img = new Image();
       img.onload = () => {
+        // Downscale oversized signature images to keep localStorage fast & within quota
+        const maxW = 600, maxH = 240;
+        const scale = Math.min(1, maxW / img.width, maxH / img.height);
         const c = document.createElement("canvas");
-        c.width = img.width;
-        c.height = img.height;
+        c.width = Math.max(1, Math.round(img.width * scale));
+        c.height = Math.max(1, Math.round(img.height * scale));
         const ctx = c.getContext("2d");
-        ctx.drawImage(img, 0, 0);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
         
         const imgData = ctx.getImageData(0, 0, c.width, c.height);
         const data = imgData.data;
@@ -820,7 +826,7 @@ class DigitalSignatureStudio {
   }
 
   save() {
-    const name = document.getElementById("sig-meta-name").value.trim() || "Akhtar";
+    const name = document.getElementById("sig-meta-name").value.trim() || "Administration";
     const role = document.getElementById("sig-meta-role").value.trim() || "Head of Accounts & Statutory Audit";
     const org = document.getElementById("sig-meta-org").value.trim() || "KOGM 360° Financial ERP";
     const timestamp = new Date().toISOString();

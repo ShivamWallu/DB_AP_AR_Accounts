@@ -36,7 +36,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return encoded_jwt
 
 def init_default_users(db: Session):
-    """Seed initial default users only on a fresh DB when explicitly configured in .env."""
+    """Seed initial default admin user only on a fresh DB when explicitly configured in .env."""
     if ADMIN_DEFAULT_USER and ADMIN_DEFAULT_PASSWORD:
         admin_user = db.query(User).filter(User.username == ADMIN_DEFAULT_USER).first()
         if not admin_user:
@@ -45,24 +45,10 @@ def init_default_users(db: Session):
                 email="admin@company.com",
                 hashed_password=get_password_hash(ADMIN_DEFAULT_PASSWORD),
                 role="Admin",
-                full_name="System Administrator",
+                full_name="Administration",
                 is_active=True
             )
             db.add(admin_user)
-            db.commit()
-
-    if EMPLOYEE_DEFAULT_USER and EMPLOYEE_DEFAULT_PASSWORD:
-        emp_user = db.query(User).filter(User.username == EMPLOYEE_DEFAULT_USER).first()
-        if not emp_user:
-            emp_user = User(
-                username=EMPLOYEE_DEFAULT_USER,
-                email="akhtar@company.com",
-                hashed_password=get_password_hash(EMPLOYEE_DEFAULT_PASSWORD),
-                role="Employee",
-                full_name="Akhtar",
-                is_active=True
-            )
-            db.add(emp_user)
             db.commit()
 
 def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:

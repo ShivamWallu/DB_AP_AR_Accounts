@@ -12,7 +12,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Allura&family=Caveat:wght@600;700&family=Cedarville+Cursive&family=Dancing+Script:wght@600;700&family=Great+Vibes&family=Herr+Von+Muellerhoff&family=Inter:wght@400;500;600;700;800;900&family=Italianno&family=JetBrains+Mono:wght@500;600;700&family=Kristi&family=La+Belle+Aurore&family=Marck+Script&family=Meddon&family=Monsieur+La+Doulaise&family=Mr+De+Haviland&family=Mrs+Saint+Delafield&family=Nothing+You+Could+Do&family=Pinyon+Script&family=Reenie+Beanie&family=Rouge+Script&family=Sacramento&family=Satisfy&family=Whisper&family=WindSong:wght@400;500&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/style.css?v=43.0">
+  <link rel="stylesheet" href="/static/css/style.css?v=46.0">
   <link rel="preload" as="image" href="/static/images/Finance8.webp">
   <link rel="preload" as="image" href="/static/images/Finance6.webp">
   <link rel="preload" as="image" href="/static/images/Finance2.webp">
@@ -133,7 +133,7 @@
                   <circle cx="12" cy="7" r="4" />
                 </svg>
                 <input type="text" id="reg-fullname" class="auth-slide-control"
-                  placeholder="Full Name (e.g. Er.Shivam Wallu)" required />
+                  placeholder="Full Name" required />
               </div>
             </div>
 
@@ -144,7 +144,7 @@
                   <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
                   <circle cx="9" cy="7" r="4" />
                 </svg>
-                <input type="text" id="reg-username" class="auth-slide-control" placeholder="Username (e.g. shivam)"
+                <input type="text" id="reg-username" class="auth-slide-control" placeholder="Username"
                   required autocomplete="username" />
               </div>
             </div>
@@ -171,13 +171,6 @@
                 <input type="password" id="reg-password" class="auth-slide-control"
                   placeholder="Password (Min 8 chars, A-Z, 0-9, symbol)" required minlength="8" autocomplete="new-password" />
               </div>
-            </div>
-
-            <div class="auth-slide-form-group">
-              <select id="reg-role" class="auth-slide-control" style="cursor: pointer;">
-                <option value="Admin" selected>★ Admin (Full Control & API Sync)</option>
-                <option value="Employee">Employee (Standard Access)</option>
-              </select>
             </div>
 
             <button type="submit" id="btn-send-otp" class="auth-slide-btn-submit" style="margin-top: 0.35rem;">
@@ -462,6 +455,7 @@
         <div class="user-profile">
           <div id="sidebar-user-avatar" class="user-avatar">A</div>
           <div class="user-info">
+            <span id="sidebar-user-name" class="user-name">User</span>
             <span id="sidebar-user-role" class="user-role-badge admin">ADMIN</span>
           </div>
         </div>
@@ -1002,16 +996,16 @@
   </div>
 
   <!-- JS MODULES -->
-  <script src="/static/js/api.js?v=40.0"></script>
-  <script src="/static/js/auth.js?v=37.0"></script>
-  <script src="/static/js/signature.js?v=37.0"></script>
+  <script src="/static/js/api.js?v=41.0"></script>
+  <script src="/static/js/auth.js?v=38.0"></script>
+  <script src="/static/js/signature.js?v=38.0"></script>
   <script src="/static/js/dashboard.js?v=38.0"></script>
-  <script src="/static/js/datatable.js?v=62.0"></script>
+  <script src="/static/js/datatable.js?v=63.0"></script>
   <script src="/static/js/upload.js?v=49.0"></script>
   <script src="/static/js/imports.js?v=39.0"></script>
-  <script src="/static/js/audit.js?v=37.0"></script>
+  <script src="/static/js/audit.js?v=38.0"></script>
   <script src="/static/js/daybook.js?v=38.0"></script>
-  <script src="/static/js/app.js?v=56.0"></script>
+  <script src="/static/js/app.js?v=58.0"></script>
 </body>
 
 </html>

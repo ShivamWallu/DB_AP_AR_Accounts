@@ -744,6 +744,11 @@ const App = {
   },
 
   async confirmToggleUser(userId, username, isCurrentlyActive, displayName) {
+    const currentUser = API.getUser();
+    if ((currentUser.role || "").toLowerCase() !== "admin") {
+      App.toast("Only Admin can block or unblock accounts.", "error");
+      return;
+    }
     const targetName = displayName || username;
     if (isCurrentlyActive) {
       const confirmed = confirm(`⚠️ SECURITY ACTION: BLOCK USER\n\nAre you sure you want to BLOCK user '${targetName}' (@${username})?\n\n• Login access will be immediately revoked.\n• Registration/OTP requests with this account will be blocked.\n• The user will not be able to access any ERP records.`);
@@ -776,7 +781,9 @@ const App = {
     const listEl = document.getElementById("users-list");
     if (!listEl) return;
 
-    const currentUsername = API.currentUser ? API.currentUser.username : "";
+    const currentUser = API.getUser();
+    const currentUsername = currentUser.username || "";
+    const isCurrentUserAdmin = (currentUser.role || "").toLowerCase() === "admin";
     const users = this.usersData || [];
 
     // KPI calculations
@@ -926,9 +933,22 @@ const App = {
                     <td style="text-align: center;">
                       ${isSelf ? `
                         <span class="user-self-pill" title="Your current active session cannot be self-blocked">
-                          🛡️ Current User
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="8.5" cy="7" r="4"></circle>
+                            <polyline points="17 11 19 13 23 9"></polyline>
+                          </svg>
+                          Current User
                         </span>
-                      ` : u.is_active ? `
+                      ` : !isCurrentUserAdmin ? (u.is_active ? `
+                        <button class="btn-user-action block" disabled style="opacity: 0.45; cursor: not-allowed;" title="Only Admin can block/unblock accounts">
+                          🚫 Block Account
+                        </button>
+                      ` : `
+                        <button class="btn-user-action unblock" disabled style="opacity: 0.45; cursor: not-allowed;" title="Only Admin can block/unblock accounts">
+                          ✓ Unblock Account
+                        </button>
+                      `) : u.is_active ? `
                         <button class="btn-user-action block" onclick="App.confirmToggleUser(${u.id}, '${safeUser}', true, '${safeName}')" title="Block this account immediately">
                           🚫 Block Account
                         </button>

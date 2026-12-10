@@ -3114,14 +3114,15 @@ class DataTableController {
 
       const payload = {
         search: this.search || null,
-        site: this.site || null,
+        site: (this.selectedSites && this.selectedSites.length > 0) ? this.selectedSites.join(",") : (this.site || null),
         voucher_type: this.voucherType || null,
         voucher_subtype: this.voucherSubtype || null,
         approved_by: this.approvedBy || null,
         register_type: this.registerType || null,
-        batch_id: this.batchId ? parseInt(this.batchId) : null,
+        batch_id: (this.batchId && this.batchId !== "all" && !isNaN(parseInt(this.batchId))) ? parseInt(this.batchId) : null,
         date_from: this.dateFrom || null,
         date_to: this.dateTo || null,
+        verify_status: (this.verifyStatus && this.verifyStatus !== "all") ? this.verifyStatus : null,
         verifications: verificationsMap
       };
 
@@ -3205,7 +3206,7 @@ class DataTableController {
           page: 1,
           page_size: 100000,
           search: this.search || "",
-          site: this.site || "",
+          site: (this.selectedSites && this.selectedSites.length > 0) ? this.selectedSites.join(",") : (this.site || ""),
           voucher_type: this.voucherType || "",
           voucher_subtype: this.voucherSubtype || "",
           approved_by: this.approvedBy || "",
@@ -3213,11 +3214,12 @@ class DataTableController {
           batch_id: this.batchId || "",
           date_from: this.dateFrom || "",
           date_to: this.dateTo || "",
+          verify_status: (this.verifyStatus && this.verifyStatus !== "all") ? this.verifyStatus : undefined,
           sort_by: this.sortBy || "id",
           sort_order: this.sortOrder || "desc"
         };
         const fullResponse = await this.fetchFn(fullParams);
-        printRecords = (fullResponse && fullResponse.items && fullResponse.items.length > 0) ? fullResponse.items : (this.data || []);
+        printRecords = (fullResponse && Array.isArray(fullResponse.items)) ? fullResponse.items : (this.data || []);
       } catch (e) {
         console.warn("Could not fetch full statement records, falling back to current dataset", e);
         printRecords = this.data || [];
@@ -3225,7 +3227,8 @@ class DataTableController {
 
       // Get Active Digital Signature from SignatureStudio
       const sigData = (window.SignatureStudio && SignatureStudio.getActiveSignature) ? SignatureStudio.getActiveSignature() : null;
-      const signerName = (sigData && sigData.profile && sigData.profile.name) ? sigData.profile.name : "Akhtar";
+      const fallbackUser = (window.API && API.getUser) ? (API.getUser().fullName || API.getUser().username) : "";
+      const signerName = (sigData && sigData.profile && sigData.profile.name) ? sigData.profile.name : (fallbackUser || "Administration");
       const signerRole = (sigData && sigData.profile && sigData.profile.designation) ? sigData.profile.designation : "Head of Accounts & Statutory Audit";
       const signerOrg = (sigData && sigData.profile && sigData.profile.organization) ? sigData.profile.organization : "KOGM Financial ERP";
       const sigHash = (sigData && sigData.profile && sigData.profile.hash) ? sigData.profile.hash : "SIG-KOGM-CERTIFIED";
@@ -3346,7 +3349,13 @@ class DataTableController {
                 </tr>
               </thead>
               <tbody>
-                ${printRecords.map((r, idx) => {
+                ${printRecords.length === 0 ? `
+                  <tr>
+                    <td colspan="14" style="text-align: center; padding: 2rem; color: #64748b; font-weight: 600;">
+                      No matching records found for the selected Active Date and filters.
+                    </td>
+                  </tr>
+                ` : printRecords.map((r, idx) => {
         const site = r.transaction_site || r.accounting_site_code || "—";
         const rawVNo = r.voucher_number || r.voucher_no || "—";
         const isDuplicateVNo = (prevVNo !== null && rawVNo !== "—" && rawVNo === prevVNo);
