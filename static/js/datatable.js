@@ -1342,7 +1342,7 @@ class DataTableController {
             const dsName = steps[i];
             this.showLoading(`(${i + 1}/4) Checking SQLite & syncing ${dsName} for ${displayVal}...`);
             try {
-              if (window.API && API.getToken()) {
+              if (typeof API !== "undefined" && API.getToken()) {
                 const syncRes = await API.request("/api/tcs-sync/ensure-date", {
                   method: "POST",
                   body: JSON.stringify({ target_date: val, dataset: dsName })
