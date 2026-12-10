@@ -532,12 +532,7 @@ def sync_from_tcs_api(
         dataset_summary: Dict[str, Any] = {}
         dataset_errors: Dict[str, str] = {}
 
-        # Existing hashes for deduplication
-        existing_db_hashes = {h for (h,) in db.query(DayBookRecord.row_hash).all()}
-        existing_ap_hashes = {h for (h,) in db.query(APRecord.row_hash).all()}
-        existing_ar_hashes = {h for (h,) in db.query(ARRecord.row_hash).all()}
-
-        # 1. Day Book (uses fromDateBinding & toDateBinding)
+        # 1. Day Book (uses fromDateBinding & toDateBinding; insert 100% of API rows without skipping)
         db_ranges = plan["datasets"]["Day Book"]["fetch_ranges"]
         db_fetched_rows = []
         if db_ranges:
@@ -554,10 +549,6 @@ def sync_from_tcs_api(
         db_new_objs = []
         db_dups = 0
         for rec in db_fetched_rows:
-            if rec["row_hash"] in existing_db_hashes:
-                db_dups += 1
-                continue
-            existing_db_hashes.add(rec["row_hash"])
             db_new_objs.append(
                 DayBookRecord(
                     batch_id=batch.id,
@@ -610,10 +601,6 @@ def sync_from_tcs_api(
         ap_new_objs = []
         ap_dups = 0
         for rec in ap_fetched_rows:
-            if rec["row_hash"] in existing_ap_hashes:
-                ap_dups += 1
-                continue
-            existing_ap_hashes.add(rec["row_hash"])
             ap_new_objs.append(
                 APRecord(
                     batch_id=batch.id,
@@ -672,10 +659,6 @@ def sync_from_tcs_api(
         ar_new_objs = []
         ar_dups = 0
         for rec in ar_fetched_rows:
-            if rec["row_hash"] in existing_ar_hashes:
-                ar_dups += 1
-                continue
-            existing_ar_hashes.add(rec["row_hash"])
             ar_new_objs.append(
                 ARRecord(
                     batch_id=batch.id,

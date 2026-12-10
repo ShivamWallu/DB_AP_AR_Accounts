@@ -1,23 +1,24 @@
 import json
+import re
 from typing import Optional, List, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, desc, asc, func
 from app.models import DayBookRecord, APRecord, ARRecord, ImportBatch, VoucherVerification
 from app.excel_parser import parse_date_only, format_date_dd_mmm_yyyy
 
+_RAW_VDATE_RE = re.compile(r'"Voucher[_ ]Date"\s*:\s*"([^"]*)"')
+
 
 def _extract_raw_voucher_date(raw_json_str: Optional[str]) -> Optional[str]:
-    """Read 'Voucher Date' from raw_data_json if present."""
+    """Read 'Voucher Date' from raw_data_json quickly without full JSON parsing."""
     if not raw_json_str:
         return None
-    try:
-        data = json.loads(raw_json_str)
-        val = data.get("Voucher Date") or data.get("Voucher_Date")
-        if val and str(val).strip() and str(val).strip().lower() not in ("none", "null", "-", "—"):
+    m = _RAW_VDATE_RE.search(raw_json_str)
+    if m:
+        val = m.group(1).strip()
+        if val and val.lower() not in ("none", "null", "-", "—"):
             parsed = parse_date_only(val)
-            return parsed.strftime("%d/%b/%Y") if parsed else str(val).strip()
-    except Exception:
-        pass
+            return parsed.strftime("%d/%b/%Y") if parsed else val
     return None
 
 

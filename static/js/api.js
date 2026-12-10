@@ -149,8 +149,9 @@ const API = {
   },
 
   // Dashboard Endpoints
-  async getDashboardStats() {
-    return await this.request("/api/dashboard/stats");
+  async getDashboardStats(params = {}) {
+    const qs = this.buildQueryString(params);
+    return await this.request(qs ? `/api/dashboard/stats?${qs}` : "/api/dashboard/stats");
   },
 
   // Filters Endpoints

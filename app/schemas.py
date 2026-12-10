@@ -204,6 +204,14 @@ class DashboardStatsResponse(BaseModel):
     total_ar_records: int
     total_historical_records: int
     today_imported_records: int
+    total_consolidated_records: int = 0
+    verified_count: int = 0
+    pending_verify_count: int = 0
+    verification_pct: float = 0.0
+    audit_alerts_count: int = 0
+    back_date_count: int = 0
+    late_approval_count: int = 0
+    active_date_display: Optional[str] = None
     last_upload_date: Optional[str] = None
     last_upload_time: Optional[str] = None
     last_batch_status: Optional[str] = None

@@ -149,6 +149,9 @@ const App = {
     if (window.DayBook && typeof DayBook.loadDashboardData === "function" && this.currentView === "daybook") {
       DayBook.loadDashboardData();
     }
+    if (window.Dashboard && typeof Dashboard.load === "function" && this.currentView === "dashboard") {
+      Dashboard.load();
+    }
   },
 
   async ensureTodaySynced() {

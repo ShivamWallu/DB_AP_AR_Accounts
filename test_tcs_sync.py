@@ -207,9 +207,9 @@ class TestTcsApiSync(unittest.TestCase):
                 for _, f_str, t_str in call_log:
                     self.assertEqual(f_str, "2026-10-23")
                     self.assertEqual(t_str, "2026-10-24")
-                # Same sample rows -> deduplicated cleanly
-                self.assertEqual(res3["new_records"], 0)
-                self.assertEqual(res3["duplicate_records"], 3)
+                # Same sample rows -> 100% preserved (zero rows skipped)
+                self.assertEqual(res3["new_records"], 3)
+                self.assertEqual(res3["duplicate_records"], 0)
         finally:
             db.close()
 

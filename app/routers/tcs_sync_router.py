@@ -16,7 +16,9 @@ from app.config import (
     TCS_ION_MAX_DAYS_PER_SYNC,
 )
 from app.database import get_db
-from app.models import User, ApiSyncLog
+from app.models import User, ApiSyncLog, DayBookRecord, APRecord, ARRecord
+from app.excel_parser import parse_date_only
+from app.services.query_service import _extract_raw_voucher_date
 from app.auth import require_admin, get_current_user
 from app.services.tcs_api_service import check_sync_plan, sync_from_tcs_api
 
@@ -247,6 +249,30 @@ def get_tcs_sync_history(
     distinct_batches = {l.batch_id for l in all_logs if l.batch_id is not None}
     total_sync_hits = len(distinct_batches)
 
+    # Compute exact per-date record counts so Sync History matches Register tabs 1:1
+    db_date_counts: dict = {}
+    for (v_dt,) in db.query(DayBookRecord.voucher_date).all():
+        p = parse_date_only(v_dt)
+        if p:
+            iso = p.strftime("%Y-%m-%d")
+            db_date_counts[iso] = db_date_counts.get(iso, 0) + 1
+
+    ap_date_counts: dict = {}
+    for inv_dt, raw_j in db.query(APRecord.invoice_date, APRecord.raw_data_json).all():
+        eff = _extract_raw_voucher_date(raw_j) or inv_dt
+        p = parse_date_only(eff)
+        if p:
+            iso = p.strftime("%Y-%m-%d")
+            ap_date_counts[iso] = ap_date_counts.get(iso, 0) + 1
+
+    ar_date_counts: dict = {}
+    for (raw_j,) in db.query(ARRecord.raw_data_json).all():
+        eff = _extract_raw_voucher_date(raw_j)
+        p = parse_date_only(eff)
+        if p:
+            iso = p.strftime("%Y-%m-%d")
+            ar_date_counts[iso] = ar_date_counts.get(iso, 0) + 1
+
     # Group by (sync_date, acc_site_id, tran_site_id) -> 1 clean row per date
     grouped: dict = {}
     for l in all_logs:
@@ -256,9 +282,9 @@ def get_tcs_sync_history(
                 "sync_date": l.sync_date,
                 "acc_site_id": l.acc_site_id,
                 "tran_site_id": l.tran_site_id,
-                "daybook_count": 0,
-                "ap_count": 0,
-                "ar_count": 0,
+                "daybook_count": db_date_counts.get(l.sync_date, 0),
+                "ap_count": ap_date_counts.get(l.sync_date, 0),
+                "ar_count": ar_date_counts.get(l.sync_date, 0),
                 "duplicates_skipped": 0,
                 "status": l.status,
                 "synced_by": l.synced_by,
@@ -266,13 +292,6 @@ def get_tcs_sync_history(
                 "batch_id": l.batch_id,
             }
         entry = grouped[key]
-        if l.dataset_type == "Day Book":
-            entry["daybook_count"] = l.records_fetched if l.records_fetched is not None else (l.new_records or 0)
-        elif l.dataset_type == "AP":
-            entry["ap_count"] = l.records_fetched if l.records_fetched is not None else (l.new_records or 0)
-        elif l.dataset_type == "AR":
-            entry["ar_count"] = l.records_fetched if l.records_fetched is not None else (l.new_records or 0)
-        entry["duplicates_skipped"] += (l.duplicate_records or 0)
         if l.synced_at and (not entry["synced_at"] or l.synced_at > entry["synced_at"]):
             entry["synced_at"] = l.synced_at
             entry["synced_by"] = l.synced_by
